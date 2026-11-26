@@ -201,10 +201,9 @@ def recreate(config: AgyConfig, cwd: Path, *, attach: bool = True) -> int:
         console.step("Restored the carried-out data.")
 
     # 4. Keep this snapshot as the rollback point; older ones for this sandbox go.
-    for image in sandbox.list_templates():
-        repo, old_tag = str(image.get("repository", "")), str(image.get("tag", ""))
-        if (repo == name or repo.endswith("/" + name)) and old_tag.startswith(RECREATE_TAG_PREFIX) and old_tag != tag.split(":")[1]:
-            sandbox.remove_template(f"{name}:{old_tag}")
+    for old in sandbox.templates_of(name):
+        if old != tag and old.split(":", 1)[1].startswith(RECREATE_TAG_PREFIX):
+            sandbox.remove_template(old)
     console.step(f"Recreate complete. Snapshot kept as '{tag}' for rollback.")
     return _finish(config, plan, attach)
 

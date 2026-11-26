@@ -351,6 +351,16 @@ def list_templates() -> List[dict]:
     return _items(_json(["template", "ls"]), "images", "template ls")
 
 
+def templates_of(name: str) -> List[str]:
+    """Every template image named after a sandbox (`name:<tag>`): its 0.5 build image and its recreate snapshots."""
+    found = []
+    for image in list_templates():
+        repo, tag = str(image.get("repository", "")), str(image.get("tag", ""))
+        if (repo == name or repo.endswith("/" + name)) and tag:
+            found.append(f"{name}:{tag}")
+    return found
+
+
 def save_template(name: str, tag: str, output: Optional[str] = None) -> None:
     """Snapshots a (stopped) sandbox's whole filesystem as a template image, optionally also to an OCI tar."""
     argv = ["template", "save", name, tag] + (["--output", output] if output else [])

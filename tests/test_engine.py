@@ -195,7 +195,12 @@ class TestDown(unittest.TestCase):
     def test_down_removes_sandbox_plan_and_browser(self):
         cfg = config()
         with isolated_state(), captured_console(), preflight(True)[0], preflight(True)[1], \
-             patch(SBX + "remove") as remove, patch(HB) as browser:
+             patch(SBX + "remove") as remove, patch(HB) as browser, patch(SBX + "remove_template") as rm_tpl, \
+             patch(SBX + "list_templates", return_value=[
+                 {"repository": "docker.io/library/agy-sandbox-demo", "tag": "latest"},
+                 {"repository": "docker.io/library/agy-sandbox-demo", "tag": "recreate-20200101-000000"},
+                 {"repository": "docker.io/library/agy-sandbox-demo-other", "tag": "latest"},
+             ]):
             compose.save_plan(compose.SandboxPlan(
                 name=cfg.sandbox_name, workspace="/w", clone=False, auth_mode="sandbox-local",
                 workload=WorkloadRef("/x", "sha256:1"), mixins=(KitRef("claude", "/k", True),), kit_args=(), env=(), ports=()))
@@ -203,6 +208,9 @@ class TestDown(unittest.TestCase):
             # the build record lives inside the sandbox, so removing the sandbox removed it
         remove.assert_called_once_with("agy-sandbox-demo")
         browser.return_value.stop.assert_called_once()
+        # the sandbox's own template images go with it; another sandbox's are not touched
+        self.assertEqual(sorted(c[0][0] for c in rm_tpl.call_args_list),
+                         ["agy-sandbox-demo:latest", "agy-sandbox-demo:recreate-20200101-000000"])
 
     def test_down_on_missing_sandbox_is_informational(self):
         with isolated_state(), captured_console() as out, preflight(False)[0], preflight(False)[1], \

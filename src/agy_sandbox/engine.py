@@ -131,6 +131,10 @@ def down(config: AgyConfig) -> None:
             console.info(f"Sandbox '{name}' does not exist.")
         else:
             sandbox.remove(name)
+            # Its template images (the 0.5 build image, recreate snapshots) served only this
+            # sandbox and would otherwise sit in sbx's image store for good.
+            for tag in sandbox.templates_of(name):
+                sandbox.remove_template(tag)
             console.step("Done.")
         workload.delete(name)
     finally:

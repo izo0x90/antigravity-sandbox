@@ -30,7 +30,7 @@ the v3 kit format `sbx` builds and runs itself.
 
 ## What changed since 0.4
 
-0.5 was never tagged, so `v0.6.0` carries both. Coming from 0.4 or 0.5, read this first.
+0.5 was never tagged, so the 0.6 release carries both. Coming from 0.4 or 0.5, read this first.
 
 ### Breaking
 
@@ -285,6 +285,16 @@ tools it built, dotfiles it wrote. `up --rebuild` throws all of that away. The t
 
 `recreate` keeps the snapshot as `<sandbox>:recreate-<timestamp>` until the next recreate, and prints
 the exact `sbx create` command to restore from it if anything fails half way.
+
+### Where snapshots live and how they go away
+
+Snapshots are template images in `sbx`'s own image store (on macOS under
+`~/Library/Application Support/com.docker.sandboxes`), not in Docker Desktop. `sbx template ls` lists
+them. A sandbox built from a snapshot needs that snapshot for as long as it exists: `sbx` rebuilds the
+sandbox's image from it every time a kit is added, so agy-sandbox never removes a snapshot a sandbox
+still stands on. `agy-sandbox down` removes the sandbox's own templates together with the sandbox (its
+0.5 build image and its recreate snapshots). A pre-identity sandbox you retire by hand leaves its
+`agy-sandbox-<slug>:latest` image behind; `sbx template rm -f <name:tag>` removes it.
 
 Sandboxes created by agy-sandbox 0.5 keep running and `up` resumes them, but they have no saved plan,
 so `upgrade` refuses them. They also ran their sessions as root. To move one to 0.6 on the agent user
