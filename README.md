@@ -296,6 +296,13 @@ still stands on. `agy-sandbox down` removes the sandbox's own templates together
 0.5 build image and its recreate snapshots). A pre-identity sandbox you retire by hand leaves its
 `agy-sandbox-<slug>:latest` image behind; `sbx template rm -f <name:tag>` removes it.
 
+**Disk cost.** A sandbox's image is small; what grows is everything the agent changes inside it
+(builds, caches, installed tools). A snapshot freezes those changes into an image layer, so each
+`recreate` or `recreate --next` adds roughly that much to the image store, and the recreated sandbox
+keeps that layer for as long as it exists. Converting a root-session sandbox moves its whole home,
+which writes those files once more into the new sandbox. Budget for about two extra copies of the
+old sandbox's changes while both sandboxes exist, one after the old one is removed.
+
 Sandboxes created by agy-sandbox 0.5 keep running and `up` resumes them, but they have no saved plan,
 so `upgrade` refuses them. They also ran their sessions as root. To move one to 0.6 on the agent user
 without losing its contents, use `recreate --next`: it builds the upgraded sandbox beside the old one

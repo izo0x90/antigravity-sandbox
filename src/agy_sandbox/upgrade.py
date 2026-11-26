@@ -162,6 +162,8 @@ def recreate(config: AgyConfig, cwd: Path, *, attach: bool = True) -> int:
     tag = f"{name}:{RECREATE_TAG_PREFIX}{stamp}"
     sandbox.stop(name)
     console.step(f"Snapshotting '{name}' as template '{tag}'...")
+    console.info("   Disk: the snapshot freezes everything the sandbox changed since it was built into an image layer\n"
+                 "   that the recreated sandbox stands on; expect sbx's image store to grow by about that much.")
     sandbox.save_template(name, tag)
     sandbox.remove(name)
     # The snapshot already carries everything setup_scripts produced, so create from it with a
@@ -298,6 +300,9 @@ def recreate_next(config: AgyConfig, cwd: Path, *, attach: bool = True, config_p
     tag = f"{new_sandbox}:{RECREATE_TAG_PREFIX}{stamp}"
     export_tag = f"{old_name}:{RECREATE_TAG_PREFIX}{stamp}-export"
     console.step(f"Snapshotting '{old_name}' and retagging it as '{tag}'...")
+    console.info("   Disk: the snapshot freezes everything the sandbox changed since it was built into an image layer,\n"
+                 "   and the new sandbox stands on that layer for as long as it exists. Expect sbx's image store to grow\n"
+                 "   by about the size of those changes; removing the old sandbox later frees its share.")
     # save_template needs a tag of its own to also write the tar; the old box is kept, so that
     # intermediate snapshot is redundant and removed once the tar is in hand.
     sandbox.save_template(old_name, export_tag, output=str(tar))
