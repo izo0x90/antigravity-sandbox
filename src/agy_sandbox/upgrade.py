@@ -312,9 +312,10 @@ def recreate_next(config: AgyConfig, cwd: Path, *, attach: bool = True, config_p
     if convert:
         console.info(f"   the old sandbox started sessions as '{info.user}'; the copy will start as 'agent'")
 
-    # 3. Create the NEW sandbox from the (converted) snapshot. Once it exists it owns its own
-    # copy of the layers, and the untouched old sandbox is the rollback, so the snapshot template
-    # is redundant and removed. On failure it is kept so the create can be retried from it.
+    # 3. Create the NEW sandbox from the (converted) snapshot. The template stays: sbx rebuilds
+    # the sandbox's image from it on every later `kit add` (an `upgrade` that adds a kit), and
+    # without it that rebuild tries to pull the tag from Docker Hub and fails. On a failed create
+    # it is also what the retry starts from.
     # The snapshot already carries everything setup_scripts produced; create from it with a
     # workload that has no install hook (re-running it as the converted agent user would fail).
     create_plan = replace(plan, workload=_snapshot_workload(new_config, cwd))
@@ -326,7 +327,6 @@ def recreate_next(config: AgyConfig, cwd: Path, *, attach: bool = True, config_p
                      + f". '{old_name}' is unchanged.")
         raise
     compose.save_plan(plan)
-    sandbox.remove_template(tag)
 
     # 4. Restore the carried-out volumes and clone, THEN migrate the old root home on top.
     # Order matters: for a legacy box the kit volumes under /home/agent were empty (the root

@@ -221,7 +221,8 @@ says so before creating anything. Use `sandbox-local` for that combination.
   sessions as root; the copy is converted to the agent user and the old root home is moved into
   `/home/agent`. Afterwards a full file-by-file comparison of the two sandboxes is written to
   `~/.agy-sandbox/recreate-<name>-<timestamp>.txt` and summarised, so you can confirm nothing was
-  lost before you delete the original.
+  lost before you delete the original. The snapshot template the new sandbox was built from is
+  kept: `sbx` needs it to add kits to that sandbox later.
 - `agy-sandbox versions`
   Lists this project's sandbox versions, which one `agy.yaml` points at, and a pre-identity sandbox
   if one is still around.

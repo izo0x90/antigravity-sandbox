@@ -344,6 +344,10 @@ class TestRecreateNext(UpgradeBase):
         self.assertEqual(m["rw"].call_args.kwargs["user"], "agent")   # root -> agent on the snapshot
         self.assertIsNotNone(compose.load_plan(NEW))
         self.assertIsNotNone(compose.load_plan("agy-sandbox-demo"))    # old plan still there
+        removed = [c[0][0] for c in m["remove_template"].call_args_list]
+        self.assertTrue(all(t.endswith("-export") for t in removed))      # only the export-side tag goes...
+        self.assertTrue(any(t.startswith(NEW + ":recreate-") for c in m["create_from_template"].call_args_list for t in [c[0][1]]))
+        self.assertFalse(any(t.startswith(NEW) for t in removed))         # ...the new box's template stays for kit add
         self.assertTrue(messages_containing(self.out, "is left untouched"))
         self.assertTrue(messages_containing(self.out, "start as 'agent'"))
         listings = [c for c in m["exec_script"].call_args_list if "find / -xdev" in c[0][1]]
