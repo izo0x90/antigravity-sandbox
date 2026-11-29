@@ -37,7 +37,7 @@ def pin(config: AgyConfig, version: int) -> AgyConfig:
     """
     if config.sandbox_id is None:
         raise AgyError(f"'{config.project_name}' has no versioned sandboxes yet.",
-                       hint="agy.yaml gets a sandbox id on the first 'agy-sandbox up' or 'recreate --next'.")
+                       hint="agy.yaml gets a sandbox id on the first 'agy-sandbox up'.")
     pinned = config.with_version(version)
     if sandbox.exists(pinned.sandbox_name):
         return pinned

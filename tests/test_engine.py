@@ -3,12 +3,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from agy_sandbox import compose, engine
+from agy_sandbox import engine
 from agy_sandbox.config import AgyConfig, HostBrowserConfig
 from agy_sandbox.errors import ConfigError
-from agy_sandbox.kits import KitRef
 from agy_sandbox.sandbox import SbxVersion
-from agy_sandbox.workload import WorkloadRef
 
 from tests.support import captured_console, isolated_state, messages_containing
 
@@ -46,7 +44,6 @@ class TestCreate(unittest.TestCase):
             self.assertEqual(plan.mixin_names(), ["claude", "chrome-devtools"])
             self.assertEqual(plan.env, ("A=1",))
             self.assertTrue((state / "kits" / V1 / "workload" / "workload.yaml").is_file())
-            self.assertEqual(compose.load_plan(V1), plan)
         attach.assert_called_once_with(V1, env=("A=1",))
 
     def test_first_create_records_the_identity_in_the_config_file_keeping_its_layout(self):
@@ -113,12 +110,6 @@ class TestCreate(unittest.TestCase):
 
 
 class TestResume(unittest.TestCase):
-    def saved_plan(self, cfg, cwd, **overrides):
-        plan = engine.desired_plan(cfg, Path(cwd))
-        plan = compose.SandboxPlan(**{**plan.__dict__, **overrides})
-        compose.save_plan(plan)
-        return plan
-
     def test_no_attach_does_the_work_and_prints_how_to_attach(self):
         cfg = AgyConfig(project_name="demo", kits=["claude"], env=["A=1"])
         with isolated_state(), tempfile.TemporaryDirectory() as cwd, \
@@ -131,39 +122,21 @@ class TestResume(unittest.TestCase):
 
     def test_resume_reconciles_ports_and_attaches_without_creating(self):
         cfg = config(ports=["3000:3000"], env=["A=1"])
-        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console() as out, \
+        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console(), \
              preflight(True)[0], preflight(True)[1], patch(SBX + "publish_ports") as ports, \
              patch(SBX + "attach", return_value=0) as attach, patch(SBX + "create") as create:
-            self.saved_plan(cfg, cwd)
             self.assertEqual(engine.up(cfg, cwd=Path(cwd)), 0)
         create.assert_not_called()
         ports.assert_called_once_with("agy-sandbox-demo", ["3000:3000"])
         attach.assert_called_once_with("agy-sandbox-demo", env=["A=1"])
-        self.assertFalse(messages_containing(out, "differs"))
 
-    def test_resume_hints_upgrade_for_additions_and_recreate_for_removals(self):
-        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console() as out, \
+    def test_resume_never_rewrites_the_workload_kit(self):
+        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console(), \
              preflight(True)[0], preflight(True)[1], patch(SBX + "publish_ports"), patch(SBX + "attach", return_value=0):
-            self.saved_plan(config(kits=["claude"]), cwd)
-            engine.up(config(kits=["claude", "opencode"]), cwd=Path(cwd))
-            self.saved_plan(config(kits=["claude", "chrome-devtools"]), cwd)
-            engine.up(config(kits=["claude"]), cwd=Path(cwd))
-        hints = messages_containing(out, "differs from this sandbox")
-        self.assertEqual(len(hints), 2)
-        self.assertIn("+opencode", hints[0])
-        self.assertTrue(hints[0].endswith("agy-sandbox upgrade"))
-        self.assertIn("kit removed: chrome-devtools", hints[1])
-        self.assertTrue(hints[1].endswith("agy-sandbox recreate"))
-
-    def test_resume_never_rewrites_the_workload_kit_and_rebuild_hint_wins(self):
-        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console() as out, \
-             preflight(True)[0], preflight(True)[1], patch(SBX + "publish_ports"), patch(SBX + "attach", return_value=0):
-            plan = self.saved_plan(config(), cwd)
+            plan = engine.desired_plan(config(), Path(cwd))
             before = (Path(plan.workload.dir) / "workload.dockerfile").read_text()
             engine.up(config(base_image="docker.io/other:1"), cwd=Path(cwd))
             self.assertEqual((Path(plan.workload.dir) / "workload.dockerfile").read_text(), before)
-        hints = messages_containing(out, "differs from this sandbox")
-        self.assertTrue(hints[0].endswith("agy-sandbox up --rebuild"))
 
     def test_down_removes_the_generated_workload_kit(self):
         cfg = config()
@@ -174,43 +147,23 @@ class TestResume(unittest.TestCase):
             engine.down(cfg)
             self.assertFalse((state / "kits" / cfg.sandbox_name).exists())
 
-    def test_resume_without_saved_plan_warns_once(self):
-        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console() as out, \
-             preflight(True)[0], preflight(True)[1], patch(SBX + "publish_ports"), patch(SBX + "attach", return_value=0):
-            engine.up(config(), cwd=Path(cwd))
-        self.assertEqual(len(messages_containing(out, "older agy-sandbox")), 1)
-
-    def test_resume_with_host_browser_starts_it_and_warns_when_kit_missing(self):
+    def test_resume_with_host_browser_starts_it(self):
         cfg = config(host_browser=HostBrowserConfig(enabled=True))
-        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console() as out, \
+        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console(), \
              preflight(True)[0], preflight(True)[1], patch(SBX + "publish_ports"), patch(SBX + "attach", return_value=0), \
              patch(HB) as browser:
-            self.saved_plan(config(), cwd)   # created without chrome-host
             engine.up(cfg, cwd=Path(cwd))
         browser.return_value.start.assert_called_once()
-        self.assertTrue(messages_containing(out, "upgrade --host-browser"))
 
 
 class TestDown(unittest.TestCase):
-    def test_down_removes_sandbox_plan_and_browser(self):
+    def test_down_removes_sandbox_and_browser(self):
         cfg = config()
         with isolated_state(), captured_console(), preflight(True)[0], preflight(True)[1], \
-             patch(SBX + "remove") as remove, patch(HB) as browser, patch(SBX + "remove_template") as rm_tpl, \
-             patch(SBX + "list_templates", return_value=[
-                 {"repository": "docker.io/library/agy-sandbox-demo", "tag": "latest"},
-                 {"repository": "docker.io/library/agy-sandbox-demo", "tag": "recreate-20200101-000000"},
-                 {"repository": "docker.io/library/agy-sandbox-demo-other", "tag": "latest"},
-             ]):
-            compose.save_plan(compose.SandboxPlan(
-                name=cfg.sandbox_name, workspace="/w", clone=False, auth_mode="sandbox-local",
-                workload=WorkloadRef("/x", "sha256:1"), mixins=(KitRef("claude", "/k", True),), kit_args=(), env=(), ports=()))
+             patch(SBX + "remove") as remove, patch(HB) as browser:
             engine.down(cfg)
-            # the build record lives inside the sandbox, so removing the sandbox removed it
         remove.assert_called_once_with("agy-sandbox-demo")
         browser.return_value.stop.assert_called_once()
-        # the sandbox's own template images go with it; another sandbox's are not touched
-        self.assertEqual(sorted(c[0][0] for c in rm_tpl.call_args_list),
-                         ["agy-sandbox-demo:latest", "agy-sandbox-demo:recreate-20200101-000000"])
 
     def test_down_on_missing_sandbox_is_informational(self):
         with isolated_state(), captured_console() as out, preflight(False)[0], preflight(False)[1], \

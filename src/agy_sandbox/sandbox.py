@@ -8,7 +8,6 @@ JSON output is accepted in both shapes sbx has used: an object with a list under
 a key (0.46: {"sandboxes": [...]}) and a bare array (0.48+).
 """
 import json
-import os
 import re
 import shutil
 import subprocess
@@ -27,7 +26,6 @@ from .constants import (
     STOP_CMD_TIMEOUT,
 )
 from .errors import SandboxError, SandboxUnavailable
-from .kits import KitRef
 
 NOT_INSTALLED = "Docker Sandboxes CLI ('sbx') is not installed or not on PATH."
 NOT_INSTALLED_HINT = SBX_INSTALL_HINT
@@ -85,7 +83,7 @@ def _run(argv: Sequence[str], *, timeout: Optional[int]) -> subprocess.Completed
 
 def _passthrough(argv: Sequence[str], *, what: str, timeout: Optional[int]) -> None:
     """
-    A long sbx call whose output the user should watch (builds, snapshots): nothing captured,
+    A long sbx call whose output the user should watch (builds, copies): nothing captured,
     and the terminal stays attached because sbx may ask the user to confirm a widened
     permission (`kit add` with new network rules). Without a terminal sbx fails instead.
     """
@@ -260,20 +258,6 @@ def create(plan: SandboxPlan) -> None:
     _passthrough(argv, what="create", timeout=LONG_TIMEOUT)
 
 
-def create_from_template_argv(plan: SandboxPlan, template: str) -> List[str]:
-    """The full command line, so a failed recreate can print exactly what to rerun."""
-    return ["sbx", "create", "--name", plan.name, "--template", template, "--pull", "never",
-            *_creation_args(plan), plan.workload.dir, plan.workspace]
-
-
-def create_from_template(plan: SandboxPlan, template: str) -> None:
-    """
-    `sbx create` on a snapshot of a previous sandbox instead of a fresh workload build.
-    Whether a template can seed a v3 composition is verified live (plan §11, gate 2).
-    """
-    _passthrough(create_from_template_argv(plan, template)[1:], what="create", timeout=LONG_TIMEOUT)
-
-
 def attach(name: str, env: Sequence[str] = ()) -> int:
     """Attaches to an existing sandbox, starting it if stopped; env applies to the session."""
     argv = ["run", "--name", name]
@@ -311,83 +295,21 @@ def publish_ports(name: str, ports: Sequence[str]) -> None:
         console.warn(f"'sbx port publish' exited with code {res.returncode}; published ports may be out of date.")
 
 
-def kit_add(name: str, kit: KitRef, kit_args: Sequence[str] = ()) -> None:
-    """`sbx kit add`: attaches a mixin to an existing sandbox, keeping its contents."""
-    argv = ["kit", "add", name, kit.source]
-    for arg in kit_args:
-        argv.extend(["--kit-arg", arg])
-    _passthrough(argv, what="kit add", timeout=LONG_TIMEOUT)
-
-
 def exec_script(name: str, script: str, user: Optional[str] = None) -> subprocess.CompletedProcess:
     """Runs a shell script inside a sandbox (starting it when stopped). Never raises on a non-zero exit."""
     argv = ["exec"] + (["-u", user] if user else []) + [name, "sh", "-c", script]
     return _run(argv, timeout=SANDBOX_EXEC_TIMEOUT)
 
 
-def read_file(name: str, path: str) -> Optional[str]:
-    """The text of a file inside a sandbox (starting it when stopped), or None when there is no such file."""
-    res = exec_script(name, f"cat '{path}'")
-    return res.stdout if res.returncode == 0 else None
-
-
-def write_file(name: str, path: str, text: str) -> None:
-    """Writes a root-owned, world-readable file inside a sandbox (starting it when stopped), creating its directory."""
-    marker = "AGY_SANDBOX_EOF"
-    if marker in text:
-        raise ValueError(f"file content may not contain {marker}")
-    script = (f"set -e\nmkdir -p \"$(dirname '{path}')\"\ncat > '{path}' <<'{marker}'\n{text}\n{marker}\nchmod 644 '{path}'\n")
-    res = exec_script(name, script, user="root")
-    if res.returncode != 0:
-        raise SandboxError(f"Could not write {path} inside sandbox '{name}' (exit {res.returncode}).",
-                           hint=(res.stderr or "").strip() or None, command=["sbx", "exec", name],
-                           returncode=res.returncode, stderr=res.stderr or "")
-
-
 # ---------------------------------------------------------------------------
-# templates, files, secrets
+# files, secrets
 # ---------------------------------------------------------------------------
-def list_templates() -> List[dict]:
-    return _items(_json(["template", "ls"]), "images", "template ls")
 
 
-def templates_of(name: str) -> List[str]:
-    """Every template image named after a sandbox (`name:<tag>`): its 0.5 build image and its recreate snapshots."""
-    found = []
-    for image in list_templates():
-        repo, tag = str(image.get("repository", "")), str(image.get("tag", ""))
-        if (repo == name or repo.endswith("/" + name)) and tag:
-            found.append(f"{name}:{tag}")
-    return found
-
-
-def save_template(name: str, tag: str, output: Optional[str] = None) -> None:
-    """Snapshots a (stopped) sandbox's whole filesystem as a template image, optionally also to an OCI tar."""
-    argv = ["template", "save", name, tag] + (["--output", output] if output else [])
-    _passthrough(argv, what="template save", timeout=LONG_TIMEOUT)
-
-
-def load_template(path: str) -> None:
-    """Loads an OCI image tar (see snapshot.py) into sbx's image store under the tag it carries."""
-    _passthrough(["template", "load", path], what="template load", timeout=LONG_TIMEOUT)
-
-
-def remove_template(tag: str) -> None:
-    """Prunes an old snapshot; a failure is reported, not fatal."""
-    res = _run(["template", "rm", "-f", tag], timeout=REMOVE_CMD_TIMEOUT)
-    if res.returncode != 0:
-        console.warn(f"Could not remove template '{tag}' (exit {res.returncode}); remove it with 'sbx template rm -f {tag}'.")
-
-
-def copy_from(name: str, path: str, dest_dir: str) -> None:
-    """Copies a directory out of the sandbox; it lands as <dest_dir>/<basename of path>."""
-    os.makedirs(dest_dir, exist_ok=True)
-    _checked(["cp", f"{name}:{path}", dest_dir], what=f"cp {name}:{path}", timeout=LONG_TIMEOUT)
-
-
-def copy_to(src_dir: str, name: str, dest_parent: str) -> None:
-    """Copies a host directory into the sandbox under dest_parent, keeping its basename."""
-    _checked(["cp", src_dir, f"{name}:{dest_parent}"], what=f"cp {src_dir} -> {name}:{dest_parent}", timeout=LONG_TIMEOUT)
+def copy(src: str, dst: str, *, follow_links: bool = False) -> None:
+    """`sbx cp SRC DST`: one side is SANDBOX:/absolute/path, the other a host path. A stopped sandbox is started."""
+    argv = ["cp"] + (["-L"] if follow_links else []) + [src, dst]
+    _passthrough(argv, what="cp", timeout=LONG_TIMEOUT)
 
 
 def stored_secret_services(sandbox_name: str) -> Set[str]:

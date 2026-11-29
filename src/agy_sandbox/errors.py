@@ -2,7 +2,7 @@
 The error model. Library modules raise one of these and never print or exit;
 `cli.main` is the single place that renders them and picks an exit code.
 """
-from typing import List, Optional, Sequence
+from typing import Optional, Sequence
 
 
 class AgyError(Exception):
@@ -44,15 +44,6 @@ class SandboxError(AgyError):
 
 class SandboxUnavailable(SandboxError):
     """sbx is not installed, its daemon is not running, or the CLI is not signed in."""
-
-
-class UpgradeRefused(AgyError):
-    """agy.yaml asks for a change sbx cannot apply to an existing sandbox in place."""
-
-    def __init__(self, reasons: Sequence[str], hint: Optional[str] = None):
-        self.reasons: List[str] = list(reasons)
-        message = "This change cannot be applied in place:\n" + "\n".join(f"   - {r}" for r in self.reasons)
-        super().__init__(message, hint)
 
 
 class HostBrowserError(AgyError):

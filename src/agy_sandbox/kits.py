@@ -178,7 +178,7 @@ def credentials_kit(kit: KitRef) -> Optional[KitRef]:
 def volume_paths(refs: Sequence[KitRef]) -> List[str]:
     """
     Mount paths of the volumes declared by local kits. sbx keeps these outside the
-    container filesystem, so a recreate carries them separately. Remote kits cannot
+    container filesystem. Remote kits cannot
     be read here.
     """
     paths: List[str] = []

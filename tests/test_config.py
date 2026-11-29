@@ -51,15 +51,6 @@ class TestNaming(unittest.TestCase):
         with self.assertRaises(ConfigError):
             sandbox_name("x", sandbox_id=ID, version=1000)
 
-    def test_next_version_gives_a_pre_identity_project_an_id_and_version_2(self):
-        nxt = AgyConfig(project_name="demo").next_version()
-        self.assertEqual(len(nxt.sandbox_id), 32)
-        self.assertEqual(nxt.sandbox_version, 2)
-        again = nxt.next_version()
-        self.assertEqual((again.sandbox_id, again.sandbox_version), (nxt.sandbox_id, 3))
-        self.assertEqual(nxt.with_version(1).sandbox_name, nxt.sandbox_name[:-1] + "1")
-
-
 class TestFromDict(unittest.TestCase):
     def test_current_layout_round_trips(self):
         data = {

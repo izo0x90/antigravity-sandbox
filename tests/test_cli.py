@@ -11,7 +11,7 @@ import yaml
 from agy_sandbox.cli import main
 from agy_sandbox.cli_helpers import find_best_match, preprocess_unquoted_comma_args
 from agy_sandbox.config import load_config
-from agy_sandbox.errors import SandboxError, UpgradeRefused
+from agy_sandbox.errors import SandboxError
 
 from tests.support import captured_console, messages_containing
 
@@ -134,25 +134,6 @@ class TestLifecycleCommands(InTempDir):
             main(["up"])
         self.assertEqual(cm.exception.code, 3)
 
-    def test_upgrade_and_recreate_apply_flags(self):
-        with patch("agy_sandbox.cli.upgrade.upgrade", return_value=0) as up:
-            self.assertEqual(main(["upgrade", "-p", "8080:80", "--host-browser"]), 0)
-        self.assertEqual(up.call_args[0][0].ports, ["8080:80"])
-        self.assertTrue(up.call_args[0][0].host_browser.enabled)
-        with patch("agy_sandbox.cli.upgrade.recreate", return_value=0) as rc, \
-             patch("agy_sandbox.cli.check_for_unsaved_sandbox_work", return_value=False) as guard:
-            self.assertEqual(main(["recreate"]), 0)
-        rc.assert_called_once()
-        guard.assert_called_once()
-
-    def test_recreate_next_skips_the_guardian_and_hands_over_the_config_path(self):
-        with patch("agy_sandbox.cli.upgrade.recreate_next", return_value=0) as nxt, \
-             patch("agy_sandbox.cli.check_for_unsaved_sandbox_work") as guard:
-            self.assertEqual(main(["recreate", "--next", "--no-attach"]), 0)
-        guard.assert_not_called()                       # nothing is destroyed, nothing to confirm
-        self.assertEqual(nxt.call_args.kwargs["config_path"], "agy.yaml")
-        self.assertFalse(nxt.call_args.kwargs["attach"])
-
     def test_version_flag_pins_an_existing_version_or_says_which_exist(self):
         ident = "c" * 32
         with open("agy.yaml", "a") as f:
@@ -191,13 +172,6 @@ class TestLifecycleCommands(InTempDir):
         self.assertTrue(messages_containing(out, "v2 "))
         self.assertTrue(messages_containing(out, "pre-identity; remove with 'sbx rm agy-sandbox-"))
 
-    def test_upgrade_refusal_lists_reasons_and_hint(self):
-        with patch("agy_sandbox.cli.upgrade.upgrade", side_effect=UpgradeRefused(["kit removed: omp"], hint="Run 'agy-sandbox recreate'")), \
-             patch("sys.stderr", new_callable=io.StringIO) as err:
-            self.assertEqual(main(["upgrade"]), 1)
-        self.assertIn("kit removed: omp", err.getvalue())
-        self.assertIn("💡 Run 'agy-sandbox recreate'", err.getvalue())
-
     def test_rebuild_and_down_ask_when_guardian_finds_work(self):
         with patch("agy_sandbox.cli.check_for_unsaved_sandbox_work", return_value=True), \
              patch("builtins.input", return_value="n"), patch("agy_sandbox.cli.engine.up") as up, \
@@ -215,19 +189,34 @@ class TestLifecycleCommands(InTempDir):
         with patch("agy_sandbox.cli.check_for_unsaved_sandbox_work", return_value=True), \
              patch("builtins.input", side_effect=AssertionError("must not prompt")), \
              patch("agy_sandbox.cli.engine.down") as down, patch("agy_sandbox.cli.engine.up", return_value=0) as up, \
-             patch("agy_sandbox.cli.upgrade.recreate", return_value=0) as rc, patch("agy_sandbox.cli.upgrade.upgrade", return_value=0) as ug, \
              patch("sys.stderr", new_callable=io.StringIO):
             self.assertEqual(main(["down", "-y"]), 0)
             self.assertEqual(main(["up", "--rebuild", "--yes", "--no-attach"]), 0)
-            self.assertEqual(main(["recreate", "-y", "--no-attach"]), 0)
-            self.assertEqual(main(["upgrade", "--no-attach"]), 0)
         down.assert_called_once()
         self.assertFalse(up.call_args.kwargs["attach"])
-        self.assertFalse(rc.call_args.kwargs["attach"])
-        self.assertFalse(ug.call_args.kwargs["attach"])
         with patch("agy_sandbox.cli.engine.up", return_value=0) as up:
             self.assertEqual(main(["up"]), 0)
         self.assertTrue(up.call_args.kwargs["attach"])
+
+    def test_cp_fills_in_the_sandbox_name_and_passes_the_rest_to_sbx(self):
+        with patch("agy_sandbox.sandbox.require"), patch("agy_sandbox.cli.sandbox.copy") as copy:
+            self.assertEqual(main(["cp", "./notes.md", ":/home/agent/notes.md"]), 0)
+            self.assertEqual(main(["cp", "-L", ":/home/agent/out", "./backup"]), 0)
+        name = load_config().sandbox_name
+        self.assertEqual(copy.call_args_list[0][0], ("./notes.md", f"{name}:/home/agent/notes.md"))
+        self.assertEqual(copy.call_args_list[0][1], {"follow_links": False})
+        self.assertEqual(copy.call_args_list[1][0], (f"{name}:/home/agent/out", "./backup"))
+        self.assertEqual(copy.call_args_list[1][1], {"follow_links": True})
+
+    def test_cp_refuses_relative_sandbox_paths_and_host_to_host(self):
+        with patch("agy_sandbox.sandbox.require"), patch("agy_sandbox.cli.sandbox.copy") as copy, \
+             patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(main(["cp", "./a", ":relative/path"]), 1)
+            self.assertEqual(main(["cp", "./a", "./b"]), 1)
+            self.assertEqual(main(["cp", ":/a", ":/b"]), 1)
+        copy.assert_not_called()
+        self.assertIn("absolute path", err.getvalue())
+        self.assertIn("Exactly one of SRC and DST", err.getvalue())
 
     def test_sandbox_errors_are_rendered_with_hint_not_raised(self):
         with patch("agy_sandbox.cli.engine.up", side_effect=SandboxError("sandboxd is down", hint="sbx daemon start")), \

@@ -24,19 +24,5 @@ def workload_dir(sandbox: str) -> Path:
     return kits_dir(sandbox) / "workload"
 
 
-def snapshot_workload_dir(sandbox: str) -> Path:
-    """
-    The workload kit without its install hook, used to create a sandbox from a snapshot. Kept
-    (not staged) because sbx records the kit path it created the sandbox with; the last
-    directory is named like the normal kit so `sbx ls` shows the same agent label.
-    """
-    return kits_dir(sandbox) / "snapshot" / "workload"
-
-
-def recreate_staging(sandbox: str, stamp: str) -> Path:
-    """Where kit volumes and the clone workspace wait while a sandbox is recreated."""
-    return state_dir() / "recreate" / sandbox / stamp
-
-
 def host_browser_dir(sandbox: str) -> Path:
     return state_dir() / "host-browser" / sandbox

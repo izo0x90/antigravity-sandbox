@@ -9,7 +9,7 @@ import re
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional, Tuple
+from typing import Tuple
 
 import yaml
 
@@ -65,7 +65,7 @@ def project_dockerfile(cwd: Path) -> Tuple[Path, bool]:
     return PACKAGED_DOCKERFILE, False
 
 
-def render_descriptor(config: AgyConfig, *, include_setup: bool = True) -> dict:
+def render_descriptor(config: AgyConfig) -> dict:
     args = {"BASE_IMAGE": {"default": config.base_image, "buildArg": "BASE_IMAGE"}}
     for key, value in config.build_args.items():
         args[key] = {"default": str(value), "buildArg": key}
@@ -77,12 +77,7 @@ def render_descriptor(config: AgyConfig, *, include_setup: bool = True) -> dict:
         "args": args,
         "capabilities": [{"type": "com.docker.sandbox/sbx@1"}],
     }
-    # A recreate builds from a snapshot that already holds everything setup_scripts produced
-    # (fetched deps, installed tools), so re-running them is redundant and, when the session
-    # user was converted root->agent, broken: the install hook runs as agent before the old
-    # root home (with its per-user toolchain state) has been migrated. include_setup=False
-    # drops the hook for those snapshot creates; the startup hooks are kept.
-    if config.setup_scripts and include_setup:
+    if config.setup_scripts:
         script = "set -e\ncd \"${WORKSPACE_DIR:-$HOME}\"\n" + "\n".join(config.setup_scripts) + "\n"
         descriptor["capabilities"].append({
             "type": "com.docker.sandbox/lifecycle@1",
@@ -117,8 +112,8 @@ def render_dockerfile(source_text: str, base_image: str) -> str:
     return "".join(lines)
 
 
-def descriptor_text(config: AgyConfig, *, include_setup: bool = True) -> str:
-    body = yaml.dump(render_descriptor(config, include_setup=include_setup), Dumper=_Dumper, sort_keys=False, width=1000)
+def descriptor_text(config: AgyConfig) -> str:
+    body = yaml.dump(render_descriptor(config), Dumper=_Dumper, sort_keys=False, width=1000)
     return f"{KIT_DESCRIPTOR_SYNTAX}\n{body}"
 
 
@@ -130,18 +125,18 @@ def fingerprint(descriptor: str, dockerfile: str) -> str:
     return f"sha256:{digest.hexdigest()}"
 
 
-def render(config: AgyConfig, cwd: Path, *, include_setup: bool = True, kit_dir: Optional[Path] = None) -> Rendered:
+def render(config: AgyConfig, cwd: Path) -> Rendered:
     """What the workload kit for this config would contain; touches nothing on disk."""
     source, _ = project_dockerfile(cwd)
     dockerfile = render_dockerfile(source.read_text(encoding="utf-8"), config.base_image)
-    descriptor = descriptor_text(config, include_setup=include_setup)
-    kit_dir = kit_dir or paths.workload_dir(config.sandbox_name)
+    descriptor = descriptor_text(config)
+    kit_dir = paths.workload_dir(config.sandbox_name)
     return Rendered(WorkloadRef(dir=str(kit_dir), fingerprint=fingerprint(descriptor, dockerfile)), descriptor, dockerfile)
 
 
-def write(config: AgyConfig, cwd: Path, *, include_setup: bool = True, kit_dir: Optional[Path] = None) -> WorkloadRef:
+def write(config: AgyConfig, cwd: Path) -> WorkloadRef:
     """Writes (or refreshes) the workload kit directory for this sandbox and returns its reference."""
-    rendered = render(config, cwd, include_setup=include_setup, kit_dir=kit_dir)
+    rendered = render(config, cwd)
     kit_dir = Path(rendered.ref.dir)
     kit_dir.mkdir(parents=True, exist_ok=True)
     for name, text in ((f"{WORKLOAD_KIT_NAME}.yaml", rendered.descriptor), (f"{WORKLOAD_KIT_NAME}.dockerfile", rendered.dockerfile)):
@@ -149,16 +144,6 @@ def write(config: AgyConfig, cwd: Path, *, include_setup: bool = True, kit_dir: 
         if not target.is_file() or target.read_text(encoding="utf-8") != text:
             target.write_text(text, encoding="utf-8")
     return rendered.ref
-
-
-def write_for_snapshot(config: AgyConfig, cwd: Path, dest_dir: Optional[Path] = None) -> WorkloadRef:
-    """
-    Writes the workload kit without its setup_scripts install hook, for a `sbx create --template`
-    that seeds the already-provisioned snapshot. The Dockerfile is identical to the normal
-    workload; only the install hook is dropped. The normal kit directory (recorded in the plan,
-    used by future upgrades) is left untouched.
-    """
-    return write(config, cwd, include_setup=False, kit_dir=dest_dir or paths.snapshot_workload_dir(config.sandbox_name))
 
 
 def delete(sandbox_name: str) -> None:

@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from . import __version__, console, engine, identity, sandbox, upgrade
+from . import __version__, console, engine, identity, sandbox
 from .agents import AGENT_AGY, AGENT_SPECS, discover_available_agent
 from .cli_helpers import (
     SmartArgumentParser,
@@ -198,27 +198,31 @@ def up_command(args: argparse.Namespace) -> None:
                         config_path=DEFAULT_CONFIG_FILE))
 
 
-def upgrade_command(args: argparse.Namespace) -> None:
-    config = pin_version(load_or_fail(), args)
-    apply_session_flags(config, args)
-    exit_with(upgrade.upgrade(config, cwd=Path.cwd(), attach=not args.no_attach))
-
-
-def recreate_command(args: argparse.Namespace) -> None:
-    config = pin_version(load_or_fail(), args)
-    apply_session_flags(config, args)
-    if args.next:
-        # Side by side: the current sandbox is read, never removed, so there is nothing to confirm.
-        exit_with(upgrade.recreate_next(config, cwd=Path.cwd(), attach=not args.no_attach, config_path=DEFAULT_CONFIG_FILE))
-        return
-    confirm_destroy(config, args.yes)   # in-place recreate still stops and removes the sandbox
-    exit_with(upgrade.recreate(config, cwd=Path.cwd(), attach=not args.no_attach))
-
-
 def down_command(args: argparse.Namespace) -> None:
     config = pin_version(load_or_fail(), args)
     confirm_destroy(config, args.yes)
     engine.down(config)
+
+
+def cp_command(args: argparse.Namespace) -> None:
+    """`sbx cp` with this project's sandbox filled in: an argument starting with ':' is a path inside it."""
+    config = pin_version(load_or_fail(), args)
+    sandbox.require()
+    name = config.sandbox_name
+
+    def resolve(arg: str) -> str:
+        if not arg.startswith(":"):
+            return arg
+        path = arg[1:]
+        if not path.startswith("/"):
+            raise ConfigError(f"'{arg}' must be an absolute path inside the sandbox (for example :/home/agent/{path}).")
+        return f"{name}:{path}"
+
+    src, dst = resolve(args.src), resolve(args.dst)
+    if (src.startswith(name + ":")) == (dst.startswith(name + ":")):
+        raise ConfigError("Exactly one of SRC and DST must be inside the sandbox (start it with ':').",
+                          hint="agy-sandbox cp ./file :/home/agent/file   or   agy-sandbox cp :/home/agent/out ./")
+    sandbox.copy(src, dst, follow_links=args.follow_link)
 
 
 def versions_command(args: argparse.Namespace) -> None:
@@ -228,7 +232,7 @@ def versions_command(args: argparse.Namespace) -> None:
     found = identity.versions(config)
     legacy = identity.legacy_sandbox(config)
     if config.sandbox_id is None:
-        console.info(f"'{config.project_name}' has no sandbox id yet; 'agy-sandbox up' or 'recreate --next' gives it one.")
+        console.info(f"'{config.project_name}' has no sandbox id yet; 'agy-sandbox up' gives it one.")
     else:
         console.info(f"Sandbox versions of '{config.project_name}' (id {config.sandbox_id}):")
     if not found and not legacy:
@@ -320,31 +324,23 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=auto_init_command)
 
     p = sub.add_parser("up", help="Create or resume the sandbox and attach to it")
-    p.add_argument("--rebuild", action="store_true", help="Recreate the sandbox from scratch (see 'recreate' to keep its contents)")
+    p.add_argument("--rebuild", action="store_true", help="Remove the sandbox and create it again from agy.yaml; its contents are lost (copy out first with 'cp')")
     _add_session_options(p)
     _add_version_option(p)
     _add_yes_option(p)
     p.set_defaults(func=up_command)
 
-    p = sub.add_parser("upgrade", help="Apply agy.yaml additions (kits, env, ports, host browser) to the existing sandbox in place")
-    _add_session_options(p)
-    _add_version_option(p)
-    p.set_defaults(func=upgrade_command)
-
-    p = sub.add_parser("recreate", help="Rebuild the sandbox from a snapshot of itself so removed kits, changed kit arguments or a changed login mode apply without losing its contents")
-    p.add_argument("--next", action="store_true",
-                   help="Build the next version of the sandbox beside this one instead of replacing it, and point agy.yaml at it; "
-                        "the current sandbox is left untouched. A sandbox built by agy-sandbox 0.5 (root sessions) is converted "
-                        "to the agent user in the copy.")
-    _add_session_options(p)
-    _add_version_option(p)
-    _add_yes_option(p)
-    p.set_defaults(func=recreate_command)
-
     p = sub.add_parser("down", help="Stop and remove the sandbox")
     _add_version_option(p)
     _add_yes_option(p)
     p.set_defaults(func=down_command)
+
+    p = sub.add_parser("cp", help="Copy files between the host and this project's sandbox (sbx cp); ':/path' means inside the sandbox")
+    p.add_argument("src", metavar="SRC", help="Host path, or :/absolute/path inside the sandbox")
+    p.add_argument("dst", metavar="DST", help="Host path, or :/absolute/path inside the sandbox")
+    p.add_argument("-L", "--follow-link", action="store_true", help="Follow symbolic links in SRC")
+    _add_version_option(p)
+    p.set_defaults(func=cp_command)
 
     sub.add_parser("versions", help="List this project's sandbox versions and which one agy.yaml points at").set_defaults(func=versions_command)
 

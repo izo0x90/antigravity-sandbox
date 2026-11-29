@@ -9,7 +9,7 @@ from typing import Optional, Set
 from . import compose, console, sandbox, workload
 from .compose import SandboxPlan
 from .config import AgyConfig, new_sandbox_id, write_identity
-from .constants import AUTH_MODE_PROXY_MANAGED, KIT_CHROME_HOST
+from .constants import AUTH_MODE_PROXY_MANAGED
 from .host_browser import HostBrowser
 
 
@@ -38,23 +38,9 @@ def report_missing_secrets(config: AgyConfig) -> None:
     console.info("   Agents using these services will have no credential until a secret is stored.")
 
 
-def report_drift(saved: SandboxPlan, wanted: SandboxPlan) -> None:
-    """On resume: say when agy.yaml no longer matches what the sandbox was built with."""
-    drift = compose.diff(saved, wanted)
-    if drift.empty:
-        return
-    changes = [f"+{m.name}" for m in drift.added] + drift.reasons()
-    console.hint(f"agy.yaml differs from this sandbox ({'; '.join(changes)}). Apply it with: {drift.remedy()}")
-
-
-def desired_plan(config: AgyConfig, cwd: Path, *, write: bool = True) -> SandboxPlan:
-    """
-    The plan agy.yaml asks for. With `write`, the workload kit directory is written so sbx
-    can build it; without, it is only rendered (for drift reports), so the directory on
-    disk keeps matching the sandbox that was built from it.
-    """
-    ref = workload.write(config, cwd) if write else workload.render(config, cwd).ref
-    return compose.plan(config, workspace=str(cwd), workload=ref)
+def desired_plan(config: AgyConfig, cwd: Path) -> SandboxPlan:
+    """The plan agy.yaml asks for; the workload kit directory is written so sbx can build it."""
+    return compose.plan(config, workspace=str(cwd), workload=workload.write(config, cwd))
 
 
 # ---------------------------------------------------------------------------
@@ -69,15 +55,11 @@ def _session(name: str, env, attach: bool) -> int:
 
 
 def resume(config: AgyConfig, cwd: Path, *, attach: bool = True) -> int:
+    """
+    An existing sandbox is resumed as it is. agy.yaml changes other than ports and the host
+    browser apply only to a new sandbox: `up --rebuild`, after copying out what you want to keep.
+    """
     name = config.sandbox_name
-    saved = compose.load_plan(name)
-    if saved is None:
-        console.warn(f"Sandbox '{name}' was created by an older agy-sandbox; 'upgrade' cannot apply agy.yaml "
-                     "changes to it. Use 'agy-sandbox recreate' (keeps its contents) or 'up --rebuild'.")
-    else:
-        report_drift(saved, desired_plan(config, cwd, write=False))
-        if config.host_browser.enabled and KIT_CHROME_HOST not in saved.mixin_names():
-            console.warn("This sandbox was created without host browser support; run 'agy-sandbox upgrade --host-browser' to add it.")
     sandbox.publish_ports(name, config.ports)
     if config.host_browser.enabled:
         host_browser_for(config).start()
@@ -90,7 +72,6 @@ def create(config: AgyConfig, cwd: Path, *, attach: bool = True) -> int:
     report_missing_secrets(config)
     console.step(f"Creating sandbox '{plan.name}' ({config.auth_mode} logins); sbx builds the project image first...")
     sandbox.create(plan)
-    compose.save_plan(plan)
     if config.host_browser.enabled:
         host_browser_for(config).start()
     return _session(plan.name, plan.env, attach)
@@ -131,10 +112,6 @@ def down(config: AgyConfig) -> None:
             console.info(f"Sandbox '{name}' does not exist.")
         else:
             sandbox.remove(name)
-            # Its template images (the 0.5 build image, recreate snapshots) served only this
-            # sandbox and would otherwise sit in sbx's image store for good.
-            for tag in sandbox.templates_of(name):
-                sandbox.remove_template(tag)
             console.step("Done.")
         workload.delete(name)
     finally:

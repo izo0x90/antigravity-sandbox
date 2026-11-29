@@ -4,7 +4,7 @@ agy.yaml: one flat document describing a sandbox.
     profile: default
     project_name: my_app
     sandbox_id: 3f9a2c1e...    # written by agy-sandbox on the first `up`; identifies this project's sandboxes
-    sandbox_version: 1         # bumped by `recreate --next`; which of them agy.yaml points at
+    sandbox_version: 1         # which of a project's sandboxes agy.yaml points at
     agent: claude                 # primary agent; its kit is always attached
     kits: [claude, opencode]      # agent kits and mixin kits: bundled names, local dirs or remote refs
     auth_mode: sandbox-local      # or proxy-managed
@@ -127,15 +127,6 @@ class AgyConfig:
 
     def with_version(self, version: int) -> "AgyConfig":
         return replace(self, sandbox_version=version)
-
-    def next_version(self) -> "AgyConfig":
-        """
-        A copy pointing at the version after this one. A file without an identity gets one
-        here, and its next version is 2: the pre-identity sandbox it has today counts as the first.
-        """
-        if self.sandbox_id is None:
-            return replace(self, sandbox_id=new_sandbox_id(), sandbox_version=2)
-        return replace(self, sandbox_version=self.sandbox_version + 1)
 
     @property
     def agent_spec(self) -> AgentSpec:

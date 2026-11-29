@@ -172,12 +172,6 @@ class TestSandboxes(unittest.TestCase):
         self.assertEqual(fake.calls, [["sbx", "run", "--name", "agy-sandbox-demo", "-e", "A=1"]])
         self.assertNotIn("stdin", fake.kwargs[0])
 
-    def test_kit_add_argv(self):
-        fake = FakeSbx()
-        with patch(RUN, fake), captured_console():
-            sandbox.kit_add("agy-sandbox-demo", KitRef("claude-credentials", "/pkg/kits/claude-credentials", True), ["x.y=1"])
-        self.assertEqual(fake.calls, [["sbx", "kit", "add", "agy-sandbox-demo", "/pkg/kits/claude-credentials", "--kit-arg", "x.y=1"]])
-
     def test_remove_verifies_the_sandbox_is_gone(self):
         fake = FakeSbx().respond("sbx", "ls", stdout=LS_OBJECT).fail("sbx", "rm", stderr="busy")
         with patch(RUN, fake), captured_console(), self.assertRaises(SandboxError) as ctx:
@@ -209,43 +203,15 @@ class TestSandboxes(unittest.TestCase):
         self.assertEqual(fake.calls, [["sbx", "exec", "-u", "root", "agy-sandbox-demo", "sh", "-c", "echo"]])
 
 
-class TestTemplatesAndSecrets(unittest.TestCase):
-    def test_template_save_with_output_and_load_argv(self):
+class TestCopyAndSecrets(unittest.TestCase):
+    def test_copy_argv_both_directions_and_follow_links(self):
         fake = FakeSbx()
         with patch(RUN, fake), captured_console():
-            sandbox.save_template("agy-sandbox-demo", "agy-sandbox-demo:recreate-1", output="/tmp/s.tar")
-            sandbox.load_template("/tmp/s2.tar")
-        self.assertEqual(fake.calls, [["sbx", "template", "save", "agy-sandbox-demo", "agy-sandbox-demo:recreate-1", "--output", "/tmp/s.tar"],
-                                      ["sbx", "template", "load", "/tmp/s2.tar"]])
-
-    def test_templates_both_shapes(self):
-        for doc in (json.dumps({"images": [{"repository": "r", "tag": "t"}]}), json.dumps([{"repository": "r", "tag": "t"}])):
-            with patch(RUN, FakeSbx().respond("sbx", "template", "ls", stdout=doc)):
-                self.assertEqual(sandbox.list_templates(), [{"repository": "r", "tag": "t"}])
-
-    def test_create_from_template_argv_matches_create_plus_template(self):
-        fake = FakeSbx()
-        with patch(RUN, fake), captured_console():
-            sandbox.create_from_template(plan(clone=True), "agy-sandbox-demo:recreate-1")
-        self.assertEqual(fake.calls[0][:8], ["sbx", "create", "--name", "agy-sandbox-demo", "--template", "agy-sandbox-demo:recreate-1", "--pull", "never"])
-        self.assertEqual(fake.calls[0][8:], ["--clone", "-e", "A=1", "--publish", "3000:3000", "--kit", "/pkg/kits/claude",
-                                             "--kit", "docker.io/sbx/playwright:1", "--kit-arg", "chrome-host.host_port=9222",
-                                             "/state/kits/agy-sandbox-demo/workload", "/w"])
-        self.assertEqual(sandbox.create_from_template_argv(plan(clone=True), "agy-sandbox-demo:recreate-1"), fake.calls[0])
-
-    def test_remove_template_warns_on_failure(self):
-        with patch(RUN, FakeSbx().fail("sbx", "template", "rm")), captured_console() as out:
-            sandbox.remove_template("x:recreate-1")
-        self.assertTrue(messages_containing(out, "sbx template rm -f x:recreate-1"))
-
-    def test_copy_argv(self):
-        fake = FakeSbx()
-        with patch(RUN, fake), patch("os.makedirs"):
-            sandbox.copy_from("s", "/home/agent/.claude/projects", "/tmp/stage/0")
-            sandbox.copy_to("/tmp/stage/0/projects", "s", "/home/agent/.claude")
+            sandbox.copy("./notes.md", "agy-sandbox-demo:/home/agent/notes.md")
+            sandbox.copy("agy-sandbox-demo:/home/agent/out", "./backup", follow_links=True)
         self.assertEqual(fake.calls, [
-            ["sbx", "cp", "s:/home/agent/.claude/projects", "/tmp/stage/0"],
-            ["sbx", "cp", "/tmp/stage/0/projects", "s:/home/agent/.claude"],
+            ["sbx", "cp", "./notes.md", "agy-sandbox-demo:/home/agent/notes.md"],
+            ["sbx", "cp", "-L", "agy-sandbox-demo:/home/agent/out", "./backup"],
         ])
 
     def test_stored_secret_services_filters_by_scope_and_type(self):
