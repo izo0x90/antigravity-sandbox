@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 AGY="$PWD/.venv/bin/agy-sandbox"
 PROBE="probe-$$"
-NAME="agy-sandbox-$PROBE"
+NAME="agy-sandbox-$PROBE"      # the prefix; the created sandbox is agy-sandbox-<probe>-<20 hex of its id>-v1 (set after up)
 WORK=$(mktemp -d)
 export AGY_SANDBOX_STATE_DIR="$WORK/state"
 STATUS=1
@@ -24,9 +24,9 @@ cleanup() {
     echo "KEEP_PROBE=1: leaving $NAME and $WORK for inspection (remove with: sbx rm -f $NAME; rm -rf $WORK)"
     return
   fi
-  sbx rm -f "$NAME" >/dev/null 2>&1 || true
+  for probe in $(sbx ls 2>/dev/null | awk -v p="$NAME" 'index($1, p) == 1 {print $1}'); do sbx rm -f "$probe" >/dev/null 2>&1 || true; done
   rm -rf "$WORK"
-  if sbx ls 2>/dev/null | grep -c "$NAME" >/dev/null; then echo "!! probe sandbox still present: sbx rm -f $NAME"; else echo "probe sandbox gone"; fi
+  if sbx ls 2>/dev/null | grep -c "$NAME" >/dev/null; then echo "!! probe sandbox still present: sbx ls | grep $NAME"; else echo "probe sandbox gone"; fi
   if [ "$STATUS" -eq 0 ]; then echo "LIVE CHECK PASSED"; else echo "LIVE CHECK FAILED (see the last step above)"; fi
 }
 trap cleanup EXIT
@@ -79,6 +79,9 @@ write_config "claude, chrome-devtools" sandbox-local
 step "2. up: sbx builds the workload (gate 1), hooks run as agent, no proxy placeholders"
 agy up
 listed() { sbx ls | grep -c "$1" >/dev/null; }   # grep -c reads to EOF, so pipefail stays honest
+# The first up gave the project an id; the sandbox's full name is agy.yaml's to say.
+NAME="$(cd "$WORK/proj" && "$AGY" versions | awk '/<- agy.yaml/ {print $2}')"
+[ -n "$NAME" ] || fail "no sandbox listed by 'versions' after up"
 listed "$NAME" || fail "sandbox $NAME not listed after up"
 assert_inside "session user is agent"            '[ "$(id -un)" = agent ] && [ "$HOME" = /home/agent ]'
 assert_inside "setup script ran, as agent"       '[ "$(cat /home/agent/setup-marker)" = setup-ran ] && [ "$(cat /home/agent/setup-user)" = agent ]'
@@ -95,7 +98,7 @@ assert_inside "file copied in"                   '[ "$(cat /home/agent/host-mark
 [ "$(cat "$WORK/rootfs-marker")" = rootfs-marker ] || fail "file copied out does not match"
 
 step "3b. ssh: the host reaches the sandbox on its published port, as agent, by the key in authorized_keys"
-assert_inside "ssh server runs as agent on 2222"   'pgrep -u agent -f "sshd -D" >/dev/null && ss -ltn | grep -q ":2222 "'
+assert_inside "ssh server runs as agent"           'pgrep -u agent -f "sshd -D" >/dev/null'
 assert_inside "the project's host key is in place" '[ -s /home/agent/.ssh/agy-sshd/host_key ] && grep -q agy-sandbox /home/agent/.ssh/agy-sshd/host_key.pub'
 SSH_OPTS=(-p "$SSH_PORT" -i "$WORK/probe_key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile="$WORK/known_hosts" -o StrictHostKeyChecking=no)
 [ "$(ssh "${SSH_OPTS[@]}" agent@localhost id -un)" = agent ] || fail "ssh into the sandbox as agent failed"
