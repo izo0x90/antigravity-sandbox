@@ -26,3 +26,8 @@ def workload_dir(sandbox: str) -> Path:
 
 def host_browser_dir(sandbox: str) -> Path:
     return state_dir() / "host-browser" / sandbox
+
+
+def ssh_dir(sandbox_id: str) -> Path:
+    """A project identity's SSH keys (host key and client key); shared by all its sandbox versions."""
+    return state_dir() / "ssh" / sandbox_id

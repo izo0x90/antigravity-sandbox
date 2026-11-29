@@ -295,6 +295,22 @@ def publish_ports(name: str, ports: Sequence[str]) -> None:
         console.warn(f"'sbx port publish' exited with code {res.returncode}; published ports may be out of date.")
 
 
+def network_allowed(name: str, target: str) -> bool:
+    """Whether the sandbox's policy lets it connect to `target` (host:port), as `sbx policy check` says (it exits 1 when not)."""
+    res = _run(["policy", "check", "network", "--sandbox", name, target, "--json"], timeout=DEFAULT_CMD_TIMEOUT)
+    try:
+        doc = json.loads(res.stdout or "")
+    except ValueError:
+        return False
+    return isinstance(doc, dict) and bool(doc.get("allowed"))
+
+
+def allow_network(name: str, target: str) -> None:
+    """Adds a sandbox-scoped allow rule for `target` and has the daemon pick it up."""
+    _checked(["policy", "allow", "network", "--sandbox", name, target], what="policy allow")
+    _run(["policy", "refresh"], timeout=DEFAULT_CMD_TIMEOUT)
+
+
 def exec_script(name: str, script: str, user: Optional[str] = None) -> subprocess.CompletedProcess:
     """Runs a shell script inside a sandbox (starting it when stopped). Never raises on a non-zero exit."""
     argv = ["exec"] + (["-u", user] if user else []) + [name, "sh", "-c", script]

@@ -11,6 +11,9 @@ agy.yaml: one flat document describing a sandbox.
     clone: true                   # work on a private in-VM clone instead of a bind mount
     ports: ["3000:3000"]          # published to the host
     host_browser: {enabled, port, headless}   # only written when non-default
+    ssh:                          # only written when set (see ssh.py)
+      server: {port: 22022, authorized_keys: ./sandbox-keys}   # reachable over SSH on the host's port
+      reach: {registry: ../registry}                           # `ssh registry` inside reaches that project's sandbox
     kit_args: {chrome-host.host_port: "9222"} # passed through as `--kit-arg`
     base_image: docker.io/sbx/shell-image:latest   # only written when non-default
     build_args: {PYTHON_VERSION: "3.12"}      # ARGs of Dockerfile.agy / the default Dockerfile
@@ -95,6 +98,70 @@ class HostBrowserConfig:
         return {"enabled": self.enabled, "port": self.port, "headless": self.headless}
 
 
+_ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+
+
+@dataclass
+class SshServerConfig:
+    """This sandbox can be reached over SSH: on `port` of the host, by the keys in a file the project owns."""
+    port: int
+    authorized_keys: str        # path, relative to agy.yaml's folder; ssh's own format, one public key per line
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "SshServerConfig":
+        try:
+            port = int(data.get("port"))
+        except (TypeError, ValueError):
+            raise ConfigError(f"ssh.server.port must be a port number on the host (got {data.get('port')!r}).")
+        if not 1 <= port <= 65535:
+            raise ConfigError(f"ssh.server.port must be between 1 and 65535 (got {port}).")
+        keys = data.get("authorized_keys")
+        if not keys or not isinstance(keys, str):
+            raise ConfigError("ssh.server.authorized_keys must name a file of public keys (one per line).")
+        return cls(port=port, authorized_keys=keys)
+
+    def to_dict(self) -> dict:
+        return {"port": self.port, "authorized_keys": self.authorized_keys}
+
+
+@dataclass
+class SshConfig:
+    """`ssh:` in agy.yaml: the server half (this sandbox is reachable) and the reach half (sandboxes it may ssh into)."""
+    server: Optional[SshServerConfig] = None
+    reach: Dict[str, str] = field(default_factory=dict)   # alias -> folder of another project (its agy.yaml says the port)
+
+    @classmethod
+    def from_dict(cls, data: Optional[dict]) -> "SshConfig":
+        if data is None:
+            return cls()
+        if not isinstance(data, dict):
+            raise ConfigError("ssh must be a mapping with `server` and/or `reach`.")
+        server_data = data.get("server")
+        server = SshServerConfig.from_dict(server_data) if isinstance(server_data, dict) else None
+        if server_data is not None and server is None:
+            raise ConfigError("ssh.server must be a mapping with `port` and `authorized_keys`.")
+        raw_reach = data.get("reach") or {}
+        if not isinstance(raw_reach, dict):
+            raise ConfigError("ssh.reach must map an alias to another project's folder.")
+        reach: Dict[str, str] = {}
+        for alias, folder in raw_reach.items():
+            alias = str(alias)
+            if not _ALIAS.fullmatch(alias):
+                raise ConfigError(f"ssh.reach alias '{alias}' is not a name ssh can use (letters, digits, '_', '.', '-').")
+            if not folder or not isinstance(folder, str):
+                raise ConfigError(f"ssh.reach.{alias} must be the folder of another project (the one with its agy.yaml).")
+            reach[alias] = folder
+        return cls(server=server, reach=reach)
+
+    def to_dict(self) -> dict:
+        data: dict = {}
+        if self.server:
+            data["server"] = self.server.to_dict()
+        if self.reach:
+            data["reach"] = dict(self.reach)
+        return data
+
+
 @dataclass
 class AgyConfig:
     profile: str = "default"
@@ -107,6 +174,7 @@ class AgyConfig:
     clone: bool = False
     ports: List[str] = field(default_factory=list)
     host_browser: HostBrowserConfig = field(default_factory=HostBrowserConfig)
+    ssh: SshConfig = field(default_factory=SshConfig)
     kit_args: Dict[str, str] = field(default_factory=dict)
     base_image: str = DEFAULT_BASE_IMAGE
     build_args: Dict[str, str] = field(default_factory=dict)
@@ -219,6 +287,7 @@ class AgyConfig:
             clone=bool(data.get("clone", False)),
             ports=[str(p) for p in (data.get("ports") or []) if p],
             host_browser=HostBrowserConfig.from_dict(data.get("host_browser")),
+            ssh=SshConfig.from_dict(data.get("ssh")),
             kit_args={str(k): str(v) for k, v in kit_args.items()},
             base_image=str(data.get("base_image") or DEFAULT_BASE_IMAGE),
             build_args={str(k): str(v) for k, v in (data.get("build_args") or {}).items()},
@@ -246,6 +315,8 @@ class AgyConfig:
             data["ports"] = list(self.ports)
         if self.host_browser != HostBrowserConfig():
             data["host_browser"] = self.host_browser.to_dict()
+        if self.ssh != SshConfig():
+            data["ssh"] = self.ssh.to_dict()
         if self.kit_args:
             data["kit_args"] = dict(self.kit_args)
         if self.base_image != DEFAULT_BASE_IMAGE:

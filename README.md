@@ -30,6 +30,7 @@ the v3 kit format `sbx` builds and runs itself.
 
 ## What changed
 
+0.8 adds SSH: a sandbox reachable from the host and from other sandboxes (`ssh:` in `agy.yaml`, below).
 0.7 removes the in-place upgrade commands that 0.6.0 and 0.6.1 added (see the last breaking item).
 0.5 was never tagged, so 0.6 carries both. Coming from 0.4 or 0.5, read all of this first.
 
@@ -65,6 +66,10 @@ the v3 kit format `sbx` builds and runs itself.
 
 ### New
 
+- 0.8: `ssh:` in `agy.yaml`. `ssh.server` makes the sandbox reachable over SSH on a host port, by the
+  public keys in a file you own; `ssh.reach` lets it ssh into other projects' sandboxes by alias. Keys
+  belong to the project identity and survive rebuilds. `ssh-key` prints the key another project's
+  file takes. See [SSH](#ssh).
 - `cp`: copy files between the host and the sandbox (`sbx cp`, with `:/path` meaning inside the sandbox).
 - `versions` and `--version N` on `up`, `cp` and `down`.
 - `ports` in `agy.yaml` and `up -p HOST:SANDBOX`, published with `sbx port publish` on every `up`.
@@ -129,6 +134,12 @@ host_browser:                  # optional; `up --host-browser` turns it on for o
   enabled: false
   port: 9222
   headless: false
+ssh:                           # optional; see "SSH" below
+  server:                      # this sandbox is reachable over SSH...
+    port: 22022                # ...on this host port (inside it listens on 2222)
+    authorized_keys: ./sandbox-keys   # by the public keys in this file (ssh's format, one per line)
+  reach:                       # sandboxes this one may ssh into: `ssh registry` inside
+    registry: ../registry      # that project's folder; its agy.yaml says the port
 kit_args:                      # optional; passed through as `--kit-arg`
   agy-credentials.auth_method: gcp
 base_image: docker.io/sbx/shell-image:latest   # optional; the workload's FROM
@@ -141,10 +152,10 @@ env:                           # applied to every session
   - ENVIRONMENT=development
 ```
 
-`env` and `ports` are applied to every session, so changing them takes effect on the next `up`.
-Everything else (`agent`, `kits`, `auth_mode`, `build_args`, `setup_scripts`, `clone`) is fixed when
-the sandbox is created and needs `up --rebuild`, which throws the sandbox's contents away: copy out
-what you want to keep first with `cp`.
+`env`, `ports`, `ssh.reach` and the SSH key files are applied on every `up`, so changing them takes
+effect on the next `up`. Everything else (`agent`, `kits`, `auth_mode`, `build_args`, `setup_scripts`,
+`clone`, turning `ssh.server` on or off) is fixed when the sandbox is created and needs `up --rebuild`,
+which throws the sandbox's contents away: copy out what you want to keep first with `cp`.
 
 Files from 0.5 need no changes. Pre-0.5 files (with an `sbx:` block, `use_native_login`,
 `workspace_path`, `sbx_persistent`/`sbx_proxy`) still load; every command prints what changed and
@@ -182,7 +193,8 @@ agy.yaml ──> ~/.agy-sandbox/kits/<sandbox>/workload/      the generated v3 w
 
 The mixins, in order: the primary agent's kit, every kit in `kits`, each followed by its
 `<kit>-credentials` kit when `auth_mode` is `proxy-managed`, then `chrome-host` when the host browser
-is on. Nothing about a sandbox is kept on the host.
+is on, then `ssh-server` when `ssh.server` is set. Nothing about a sandbox is kept on the host except
+its SSH keys (`~/.agy-sandbox/ssh/<sandbox_id>/`), which belong to the project identity, not the sandbox.
 
 ## Login modes
 
@@ -220,6 +232,9 @@ says so before creating anything. Use `sandbox-local` for that combination.
   `sbx cp` with this project's sandbox filled in: an argument starting with `:` is an absolute path
   inside the sandbox, anything else is a host path. One side must be inside, the other outside. A
   stopped sandbox is started for the copy; `-L` follows symbolic links in SRC.
+- `agy-sandbox ssh-key [--host]`
+  Prints this project's SSH client public key, the line another project's `authorized_keys` file
+  takes; `--host` prints the sandbox's host public key instead. Needs a `sandbox_id` (one `up`).
 - `agy-sandbox versions`
   Lists this project's sandbox versions, which one `agy.yaml` points at, and a pre-identity sandbox
   if one is still around.
@@ -256,6 +271,7 @@ Docker's releases without a build pipeline here. Pin Claude Code with `--kit-arg
 
 - **`chrome-devtools`**: headless Chromium plus the `chrome-devtools-mcp` server for browser automation.
 - **`chrome-host`**: added by `up --host-browser`; relays `127.0.0.1:9222` in the sandbox to a Chrome on the host.
+- **`ssh-server`**: added by `ssh.server`; runs an SSH server as the agent user on every start.
 - **`mojo-stdlib`**: Bazelisk and LLVM `lit` for `modularml/mojo` standard library work.
 - The agent kits above, and their `*-credentials` kits (attached by the tool, not listed by `kits list`).
 
@@ -268,6 +284,32 @@ such as `docker.io/sbx/playwright:latest` in `kits:`.
 a dedicated profile under `~/.agy-sandbox/host-browser/<sandbox>/` and attaches the `chrome-host`
 kit, so every harness reaches it at the same `127.0.0.1:9222` address as the in-sandbox Chromium.
 Requires the `chrome-devtools` kit, so it has to be in `agy.yaml` when the sandbox is created.
+
+### SSH
+
+A sandbox has no address of its own: the only ways in are the ports it publishes, and the only way
+out is the sandbox proxy, which names the host machine `localhost`. `ssh:` in `agy.yaml` builds SSH
+on exactly that, nothing else.
+
+**Being reachable (`ssh.server`).** The sandbox gets the `ssh-server` kit (an SSH server run as
+`agent` on every start, inside on port 2222) and `openssh-server` in its image, and `port` is
+published like any port. Who may log in is `authorized_keys`: a file in your project, ssh's own
+format, one public key per line; it is copied into the sandbox on every `up`, so editing it and
+running `up` is how you add or remove a key. From the host: `ssh -p 22022 agent@localhost`.
+
+**Reaching others (`ssh.reach`).** Each alias names another project's folder; its `agy.yaml` says
+which host port its sandbox listens on, and its identity says which host key to expect. On every
+`up` the sandbox gets an ssh config entry per alias (host, port, user, the proxy hop), that
+project's host key in `known_hosts`, and a network rule allowing that one host port. Inside the
+sandbox, `ssh registry` logs in, and port forwards work. To be let in, the other project's
+`authorized_keys` file needs this project's client key: `agy-sandbox ssh-key` prints it.
+
+**Keys.** Both key pairs are made by `ssh-keygen` on the host the first time they are needed and
+kept under `~/.agy-sandbox/ssh/<sandbox_id>/`: the host key (so a rebuilt sandbox, or its next
+version, is the same machine to every client) and the client key. Nothing is generated inside a
+sandbox except a stand-in host key for the seconds between creation and the first `up` writing the
+real one. Turning `ssh.server` on or off is a kit change (`up --rebuild`); everything else about
+SSH is applied on every `up`.
 
 ## Copying files in and out
 

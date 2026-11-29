@@ -5,7 +5,7 @@ import tempfile
 import yaml
 
 from agy_sandbox import workload
-from agy_sandbox.config import AgyConfig
+from agy_sandbox.config import AgyConfig, SshConfig, SshServerConfig
 from agy_sandbox.constants import DEFAULT_BASE_IMAGE, KIT_DESCRIPTOR_SYNTAX
 
 from tests.support import isolated_state
@@ -78,3 +78,14 @@ class TestWrite(unittest.TestCase):
             self.assertEqual(workload.write(cfg, Path(cwd)).fingerprint, workload.write(cfg, Path(cwd)).fingerprint)
             cfg.setup_scripts.append("make")
             self.assertNotEqual(workload.write(cfg, Path(cwd)).fingerprint, workload.write(AgyConfig(project_name="demo", setup_scripts=["uv sync"]), Path(cwd)).fingerprint)
+
+
+class TestSshServerPackage(unittest.TestCase):
+    def test_the_server_package_joins_the_apt_packages_once(self):
+        server = SshConfig(server=SshServerConfig(port=22022, authorized_keys="./k"))
+        self.assertEqual(workload.build_args_for(AgyConfig(project_name="d", ssh=server))["APT_PACKAGES"], "openssh-server")
+        with_more = AgyConfig(project_name="d", build_args={"APT_PACKAGES": "unzip openssh-server", "RUST_VERSION": "1.90.0"}, ssh=server)
+        self.assertEqual(workload.build_args_for(with_more), {"APT_PACKAGES": "unzip openssh-server", "RUST_VERSION": "1.90.0"})
+        self.assertNotIn("APT_PACKAGES", workload.build_args_for(AgyConfig(project_name="d")))
+        self.assertEqual(workload.render_descriptor(AgyConfig(project_name="d", ssh=server))["args"]["APT_PACKAGES"],
+                         {"default": "openssh-server", "buildArg": "APT_PACKAGES"})

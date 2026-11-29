@@ -8,7 +8,7 @@ from typing import Dict, List, Optional, Tuple
 
 from . import __version__
 from .config import AgyConfig
-from .constants import AUTH_MODE_PROXY_MANAGED, KIT_CHROME_DEVTOOLS, KIT_CHROME_HOST
+from .constants import AUTH_MODE_PROXY_MANAGED, KIT_CHROME_DEVTOOLS, KIT_CHROME_HOST, KIT_SSH_SERVER, SSH_SANDBOX_PORT
 from .errors import ConfigError
 from .kits import KitRef, credential_services, credentials_bundled_kit, resolve
 from .workload import WorkloadRef
@@ -43,10 +43,30 @@ def validate_host_browser(config: AgyConfig) -> None:
         )
 
 
+def validate_ssh(config: AgyConfig) -> None:
+    """The SSH server's host port must not be one `ports` already publishes."""
+    server = config.ssh.server
+    if server is None:
+        return
+    taken = {spec.split(":")[0] for spec in config.ports if spec.count(":") >= 1}
+    if str(server.port) in taken:
+        raise ConfigError(f"ssh.server.port {server.port} is already published under `ports`.",
+                          hint="Give the SSH server a host port of its own.")
+
+
+def ports_for(config: AgyConfig) -> Tuple[str, ...]:
+    """Every port published to the host: agy.yaml's, then the SSH server's when it is on."""
+    ports = list(config.ports)
+    if config.ssh.server:
+        ports.append(f"{config.ssh.server.port}:{SSH_SANDBOX_PORT}")
+    return tuple(ports)
+
+
 def mixins_for(config: AgyConfig) -> Tuple[KitRef, ...]:
     """
     Mixin order: the primary agent's kit, the configured kits, each followed by its
-    `-credentials` kit in proxy-managed mode, then chrome-host when the host browser is on.
+    `-credentials` kit in proxy-managed mode, then chrome-host when the host browser is on,
+    then ssh-server when the sandbox is to be reachable over SSH.
 
     sbx allows one owner per credential (service, phase) in a composition, so two
     agents that both declare a provider (claude and opencode both use `anthropic`)
@@ -80,21 +100,29 @@ def mixins_for(config: AgyConfig) -> Tuple[KitRef, ...]:
             add_credentials(kit)
     if config.host_browser.enabled:
         add(resolve(KIT_CHROME_HOST))
+    if config.ssh.server:
+        add(resolve(KIT_SSH_SERVER))
     return tuple(chosen)
 
 
 def kit_args_for(config: AgyConfig) -> Tuple[str, ...]:
-    """agy.yaml kit_args, plus chrome-host's port when the host browser is on (host_browser.port wins)."""
+    """
+    agy.yaml kit_args, plus chrome-host's port when the host browser is on (host_browser.port
+    wins) and ssh-server's inside port when the SSH server is on.
+    """
     port_arg = f"{KIT_CHROME_HOST}.host_port"
     args = [f"{key}={value}" for key, value in config.kit_args.items()
             if not (config.host_browser.enabled and key == port_arg)]
     if config.host_browser.enabled:
         args += host_browser_kit_args(config)
+    if config.ssh.server:
+        args.append(f"{KIT_SSH_SERVER}.port={SSH_SANDBOX_PORT}")
     return tuple(args)
 
 
 def plan(config: AgyConfig, *, workspace: str, workload: WorkloadRef) -> SandboxPlan:
     validate_host_browser(config)
+    validate_ssh(config)
     return SandboxPlan(
         name=config.sandbox_name,
         workspace=os.path.abspath(workspace),
@@ -104,7 +132,7 @@ def plan(config: AgyConfig, *, workspace: str, workload: WorkloadRef) -> Sandbox
         mixins=mixins_for(config),
         kit_args=kit_args_for(config),
         env=tuple(config.env),
-        ports=tuple(config.ports),
+        ports=ports_for(config),
     )
 
 

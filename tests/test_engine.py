@@ -1,11 +1,12 @@
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from agy_sandbox import engine
-from agy_sandbox.config import AgyConfig, HostBrowserConfig
-from agy_sandbox.errors import ConfigError
+from agy_sandbox.config import AgyConfig, HostBrowserConfig, SshConfig, SshServerConfig, save_config
+from agy_sandbox.errors import ConfigError, SandboxError
 from agy_sandbox.sandbox import SbxVersion
 
 from tests.support import captured_console, isolated_state, messages_containing
@@ -127,7 +128,7 @@ class TestResume(unittest.TestCase):
              patch(SBX + "attach", return_value=0) as attach, patch(SBX + "create") as create:
             self.assertEqual(engine.up(cfg, cwd=Path(cwd)), 0)
         create.assert_not_called()
-        ports.assert_called_once_with("agy-sandbox-demo", ["3000:3000"])
+        ports.assert_called_once_with("agy-sandbox-demo", ("3000:3000",))
         attach.assert_called_once_with("agy-sandbox-demo", env=["A=1"])
 
     def test_resume_never_rewrites_the_workload_kit(self):
@@ -171,3 +172,62 @@ class TestDown(unittest.TestCase):
             engine.down(config())
         remove.assert_not_called()
         self.assertTrue(messages_containing(out, "does not exist"))
+
+
+SERVER = SshConfig(server=SshServerConfig(port=22022, authorized_keys="./keys"))
+
+
+def done(returncode=0):
+    return subprocess.CompletedProcess(args=[], returncode=returncode, stdout="", stderr="")
+
+
+class TestSsh(unittest.TestCase):
+    def test_create_writes_the_ssh_files_as_agent_after_the_sandbox_exists(self):
+        cfg = config(ssh=SERVER)
+        with isolated_state() as state, tempfile.TemporaryDirectory() as cwd, captured_console(), \
+             preflight(False)[0], preflight(False)[1], fixed_id(), patch(SBX + "create") as create, \
+             patch(SBX + "attach", return_value=0), patch(SBX + "stored_secret_services", return_value=set()), \
+             patch(SBX + "exec_script", return_value=done()) as exec_script:
+            (Path(cwd) / "keys").write_text("ssh-ed25519 AAAA me@mac\n")
+            self.assertEqual(engine.up(cfg, cwd=Path(cwd)), 0)
+            self.assertTrue((state / "ssh" / FIXED_ID / "host_key").is_file())
+        self.assertEqual(create.call_args[0][0].ports, ("22022:2222",))
+        name, script = exec_script.call_args[0]
+        self.assertEqual((name, exec_script.call_args[1]), (V1, {"user": "agent"}))
+        self.assertIn("ssh-ed25519 AAAA me@mac", script)
+
+    def test_resume_publishes_the_ssh_port_rewrites_the_files_and_allows_each_reach_target(self):
+        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console(), \
+             preflight(True)[0], preflight(True)[1], patch(SBX + "publish_ports") as ports, patch(SBX + "attach", return_value=0), \
+             patch(SBX + "exec_script", return_value=done()) as exec_script, \
+             patch(SBX + "network_allowed", side_effect=[False, True]) as allowed, patch(SBX + "allow_network") as allow:
+            other = Path(cwd) / "registry"
+            other.mkdir()
+            save_config(AgyConfig(project_name="registry", sandbox_id="b" * 32, ssh=SERVER), str(other / "agy.yaml"))
+            other2 = Path(cwd) / "atlas"
+            other2.mkdir()
+            save_config(AgyConfig(project_name="atlas", sandbox_id="c" * 32, ssh=SshConfig(server=SshServerConfig(22023, "./k"))), str(other2 / "agy.yaml"))
+            (Path(cwd) / "keys").write_text("ssh-ed25519 AAAA me@mac\n")
+            cfg = config(sandbox_id=FIXED_ID, ssh=SshConfig(server=SERVER.server, reach={"registry": "./registry", "atlas": "./atlas"}))
+            engine.up(cfg, cwd=Path(cwd))
+        ports.assert_called_once_with(V1, ("22022:2222",))
+        self.assertIn("Host registry", exec_script.call_args[0][1])
+        self.assertEqual([c[0] for c in allowed.call_args_list], [(V1, "localhost:22022"), (V1, "localhost:22023")])
+        allow.assert_called_once_with(V1, "localhost:22022")
+
+    def test_a_failed_write_is_an_error_and_a_pre_identity_sandbox_is_refused(self):
+        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console(), \
+             preflight(True)[0], preflight(True)[1], patch(SBX + "publish_ports"), patch(SBX + "attach", return_value=0), \
+             patch(SBX + "exec_script", return_value=done(1)):
+            (Path(cwd) / "keys").write_text("ssh-ed25519 AAAA me@mac\n")
+            with self.assertRaises(SandboxError):
+                engine.up(config(sandbox_id=FIXED_ID, ssh=SERVER), cwd=Path(cwd))
+            with self.assertRaises(ConfigError):
+                engine.up(config(ssh=SERVER), cwd=Path(cwd))          # no sandbox_id: the pre-identity sandbox
+
+    def test_without_ssh_nothing_is_written(self):
+        with isolated_state(), tempfile.TemporaryDirectory() as cwd, captured_console(), \
+             preflight(True)[0], preflight(True)[1], patch(SBX + "publish_ports"), patch(SBX + "attach", return_value=0), \
+             patch(SBX + "exec_script") as exec_script:
+            engine.up(config(sandbox_id=FIXED_ID), cwd=Path(cwd))
+        exec_script.assert_not_called()

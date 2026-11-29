@@ -1,0 +1,26 @@
+# syntax=docker/sandbox-kit:3
+# An SSH server in the sandbox, run as the agent user on every start (see ssh_server.sh).
+# agy-sandbox attaches this kit when agy.yaml has `ssh.server`, publishes the port, and on
+# every `up` writes the project's host key and authorized_keys under ~/.ssh (ssh.py); the
+# server picks them up on SIGHUP. The server package comes from the workload image
+# (openssh-server joins its apt packages).
+schemaVersion: "3"
+kind: mixin
+displayName: SSH server
+description: Lets the host and other sandboxes reach this sandbox over SSH, as the agent user, by public key.
+version: "1.0.0"
+
+args:
+  port:
+    default: "2222"
+    pattern: '^[0-9]{1,5}$'
+    description: Port the server listens on inside the sandbox (published to the host by agy-sandbox)
+
+capabilities:
+  - type: com.docker.sandbox/lifecycle@1
+    config:
+      startup:
+        - command: "sh /home/agent/.local/share/agy-sandbox/ssh_server.sh ${{ kit.args.port }}"
+          user: "1000"
+          background: true
+          description: Run the SSH server as the agent user

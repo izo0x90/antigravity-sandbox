@@ -7,6 +7,8 @@ import yaml
 from agy_sandbox.config import (
     AgyConfig,
     HostBrowserConfig,
+    SshConfig,
+    SshServerConfig,
     default_config,
     load_config,
     migration_warning,
@@ -191,3 +193,28 @@ class TestFiles(unittest.TestCase):
         self.assertEqual(cfg.kits, ["opencode", "codex", "chrome-devtools"])
         self.assertTrue(cfg.clone)
         self.assertEqual(cfg.env, ["ENVIRONMENT=development"])
+
+
+class TestSshConfig(unittest.TestCase):
+    def test_round_trips_and_is_omitted_when_unset(self):
+        data = {"project_name": "demo", "ssh": {"server": {"port": 22022, "authorized_keys": "./keys"}, "reach": {"registry": "../registry"}}}
+        cfg = AgyConfig.from_dict(data)
+        self.assertEqual(cfg.ssh, SshConfig(server=SshServerConfig(port=22022, authorized_keys="./keys"), reach={"registry": "../registry"}))
+        self.assertEqual(cfg.to_dict()["ssh"], data["ssh"])
+        self.assertNotIn("ssh", AgyConfig.from_dict({"project_name": "demo"}).to_dict())
+        self.assertEqual(AgyConfig.from_dict({"project_name": "demo", "ssh": {"reach": {"a": "../a"}}}).to_dict()["ssh"], {"reach": {"a": "../a"}})
+
+    def test_bad_values_are_refused_with_their_key_named(self):
+        bad = [
+            {"server": {"port": "lots", "authorized_keys": "./k"}},
+            {"server": {"port": 70000, "authorized_keys": "./k"}},
+            {"server": {"port": 22022}},
+            {"server": "yes"},
+            {"reach": ["../a"]},
+            {"reach": {"bad alias": "../a"}},
+            {"reach": {"a": ""}},
+            "yes",
+        ]
+        for ssh in bad:
+            with self.assertRaises(ConfigError, msg=repr(ssh)):
+                AgyConfig.from_dict({"project_name": "demo", "ssh": ssh})

@@ -262,3 +262,19 @@ class TestSmartErrors(unittest.TestCase):
                     self.assertIn(f"Did you mean '{hint}'?", err.getvalue())
             finally:
                 os.chdir(cwd)
+
+
+class TestSshKey(InTempDir):
+    def test_prints_the_client_key_or_the_host_key_once_the_project_has_an_id(self):
+        from tests.support import isolated_state
+        Path("agy.yaml").write_text("project_name: demo\nagent: claude\n")
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            self.assertEqual(main(["ssh-key"]), 1)
+        self.assertIn("no sandbox id", err.getvalue())
+        Path("agy.yaml").write_text("project_name: demo\nsandbox_id: " + "a" * 32 + "\nagent: claude\n")
+        with isolated_state(), patch("sys.stdout", new_callable=io.StringIO) as out:
+            self.assertEqual(main(["ssh-key"]), 0)
+            self.assertEqual(main(["ssh-key", "--host"]), 0)
+        client, host = out.getvalue().splitlines()
+        self.assertTrue(client.startswith("ssh-ed25519 ") and client.endswith("agy-sandbox client " + "a" * 32))
+        self.assertTrue(host.startswith("ssh-ed25519 ") and host.endswith("agy-sandbox host " + "a" * 32))

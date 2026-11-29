@@ -46,7 +46,8 @@ assert_inside() {
 # agy ARGS...: the CLI on the scratch project, without attaching; the terminal (if any)
 # stays connected so sbx's own prompts reach the person running this.
 agy() { (cd "$WORK/proj" && "$AGY" "$@" --no-attach) || fail "agy-sandbox $* exited non-zero"; }
-# write_config "KITS" AUTH_MODE: the scratch project's agy.yaml
+SSH_PORT=28999   # the probe's SSH server on the host (well above anything a project uses)
+# write_config "KITS" AUTH_MODE: the scratch project's agy.yaml (with an SSH server, let in by one key made here)
 write_config() {
   cat > "$WORK/proj/agy.yaml" <<EOF
 profile: default
@@ -58,7 +59,11 @@ clone: true
 build_args: {PYTHON_VERSION: "3.12"}
 setup_scripts: ["echo setup-ran > /home/agent/setup-marker", "id -un > /home/agent/setup-user"]
 env: [PROBE_ENV=1]
+ssh:
+  server: {port: $SSH_PORT, authorized_keys: ./probe-keys}
 EOF
+  [ -f "$WORK/probe_key" ] || ssh-keygen -q -t ed25519 -N "" -C probe -f "$WORK/probe_key"
+  cp "$WORK/probe_key.pub" "$WORK/proj/probe-keys"
 }
 
 step "0. sbx version, login and builder"
@@ -88,6 +93,15 @@ echo host-marker > "$WORK/host-marker"
 assert_inside "file copied in"                   '[ "$(cat /home/agent/host-marker)" = host-marker ]'
 (cd "$WORK/proj" && "$AGY" cp :/home/agent/rootfs-marker "$WORK/") || fail "cp out of the sandbox failed"
 [ "$(cat "$WORK/rootfs-marker")" = rootfs-marker ] || fail "file copied out does not match"
+
+step "3b. ssh: the host reaches the sandbox on its published port, as agent, by the key in authorized_keys"
+assert_inside "ssh server runs as agent on 2222"   'pgrep -u agent -f "sshd -D" >/dev/null && ss -ltn | grep -q ":2222 "'
+assert_inside "the project's host key is in place" '[ -s /home/agent/.ssh/agy-sshd/host_key ] && grep -q agy-sandbox /home/agent/.ssh/agy-sshd/host_key.pub'
+SSH_OPTS=(-p "$SSH_PORT" -i "$WORK/probe_key" -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=10 -o UserKnownHostsFile="$WORK/known_hosts" -o StrictHostKeyChecking=no)
+[ "$(ssh "${SSH_OPTS[@]}" agent@localhost id -un)" = agent ] || fail "ssh into the sandbox as agent failed"
+HOST_KEY="$(cd "$WORK/proj" && "$AGY" ssh-key --host | awk '{print $1" "$2}')"
+grep -q "$HOST_KEY" "$WORK/known_hosts" || fail "the sandbox did not present the project's host key (ssh-key --host)"
+(cd "$WORK/proj" && "$AGY" ssh-key | grep -q '^ssh-ed25519 ') || fail "ssh-key did not print a client key"
 
 step "4. down removes the sandbox"
 (cd "$WORK/proj" && "$AGY" down -y) || fail "down exited non-zero"

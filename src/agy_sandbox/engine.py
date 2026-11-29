@@ -6,10 +6,11 @@ host_browser.
 from pathlib import Path
 from typing import Optional, Set
 
-from . import compose, console, sandbox, workload
+from . import compose, console, sandbox, ssh, workload
 from .compose import SandboxPlan
 from .config import AgyConfig, new_sandbox_id, write_identity
-from .constants import AUTH_MODE_PROXY_MANAGED
+from .constants import AUTH_MODE_PROXY_MANAGED, SSH_HOST_ALIAS, SSH_SANDBOX_USER
+from .errors import ConfigError, SandboxError
 from .host_browser import HostBrowser
 
 
@@ -43,6 +44,32 @@ def desired_plan(config: AgyConfig, cwd: Path) -> SandboxPlan:
     return compose.plan(config, workspace=str(cwd), workload=workload.write(config, cwd))
 
 
+def sync_ssh(config: AgyConfig, cwd: Path) -> None:
+    """
+    On every `up`, once the sandbox exists: the identity's keys, who may log in and how to reach
+    other sandboxes are written into it (ssh.py), and each reach target's host port is allowed
+    through the sandbox's network policy. Nothing is ever removed here.
+    """
+    if config.ssh.server is None and not config.ssh.reach:
+        return
+    if config.sandbox_id is None:
+        raise ConfigError("ssh in agy.yaml needs a sandbox with an identity (sandbox_id).",
+                          hint="This pre-identity sandbox predates ids; 'up --rebuild' creates one with an id (copy out what you need first).")
+    name = config.sandbox_name
+    keys = ssh.ensure_keys(config.sandbox_id)
+    targets = ssh.reach_targets(config, cwd)
+    console.step("Writing SSH keys and settings into the sandbox...")
+    res = sandbox.exec_script(name, ssh.install_script(config, cwd, keys, targets), user=SSH_SANDBOX_USER)
+    if res.returncode != 0:
+        raise SandboxError(f"Could not write the SSH files into '{name}' (sbx exec exit {res.returncode}).",
+                           stderr=res.stderr or "", returncode=res.returncode)
+    for target in targets:
+        resource = f"{SSH_HOST_ALIAS}:{target.port}"
+        if not sandbox.network_allowed(name, resource):
+            sandbox.allow_network(name, resource)
+            console.step(f"Allowed the sandbox to reach {resource} ('ssh {target.alias}').")
+
+
 # ---------------------------------------------------------------------------
 # up
 # ---------------------------------------------------------------------------
@@ -56,13 +83,14 @@ def _session(name: str, env, attach: bool) -> int:
 
 def resume(config: AgyConfig, cwd: Path, *, attach: bool = True) -> int:
     """
-    An existing sandbox is resumed as it is. agy.yaml changes other than ports and the host
-    browser apply only to a new sandbox: `up --rebuild`, after copying out what you want to keep.
+    An existing sandbox is resumed as it is. agy.yaml changes other than ports, the host browser
+    and the SSH files apply only to a new sandbox: `up --rebuild`, after copying out what you want to keep.
     """
     name = config.sandbox_name
-    sandbox.publish_ports(name, config.ports)
+    sandbox.publish_ports(name, compose.ports_for(config))
     if config.host_browser.enabled:
         host_browser_for(config).start()
+    sync_ssh(config, cwd)
     console.step(f"Resuming sandbox '{name}'...")
     return _session(name, config.env, attach)
 
@@ -74,6 +102,7 @@ def create(config: AgyConfig, cwd: Path, *, attach: bool = True) -> int:
     sandbox.create(plan)
     if config.host_browser.enabled:
         host_browser_for(config).start()
+    sync_ssh(config, cwd)
     return _session(plan.name, plan.env, attach)
 
 
@@ -85,6 +114,7 @@ def up(config: AgyConfig, *, rebuild: bool = False, cwd: Path, attach: bool = Tr
     that exists; the moment one has to be created it is given an id, recorded in `config_path`.
     """
     compose.validate_host_browser(config)
+    compose.validate_ssh(config)
     sandbox.require()
     name = config.sandbox_name
     if sandbox.exists(name):

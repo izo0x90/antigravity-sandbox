@@ -15,10 +15,12 @@ import yaml
 
 from .config import AgyConfig
 from .constants import (
+    APT_PACKAGES_ARG,
     DEFAULT_DOCKERFILE_NAME,
     KIT_DESCRIPTOR_SYNTAX,
     KIT_SCHEMA_VERSION,
     LOCAL_DOCKERFILE_NAME,
+    SSH_SERVER_APT_PACKAGE,
     WORKLOAD_KIT_NAME,
 )
 from .errors import ConfigError
@@ -65,10 +67,20 @@ def project_dockerfile(cwd: Path) -> Tuple[Path, bool]:
     return PACKAGED_DOCKERFILE, False
 
 
+def build_args_for(config: AgyConfig) -> dict:
+    """agy.yaml's build_args, plus the SSH server package among the apt packages when the server is on."""
+    args = {key: str(value) for key, value in config.build_args.items()}
+    if config.ssh.server:
+        packages = args.get(APT_PACKAGES_ARG, "").split()
+        if SSH_SERVER_APT_PACKAGE not in packages:
+            args[APT_PACKAGES_ARG] = " ".join(packages + [SSH_SERVER_APT_PACKAGE])
+    return args
+
+
 def render_descriptor(config: AgyConfig) -> dict:
     args = {"BASE_IMAGE": {"default": config.base_image, "buildArg": "BASE_IMAGE"}}
-    for key, value in config.build_args.items():
-        args[key] = {"default": str(value), "buildArg": key}
+    for key, value in build_args_for(config).items():
+        args[key] = {"default": value, "buildArg": key}
     descriptor = {
         "schemaVersion": KIT_SCHEMA_VERSION,
         "kind": "workload",

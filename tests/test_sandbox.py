@@ -217,3 +217,24 @@ class TestCopyAndSecrets(unittest.TestCase):
     def test_stored_secret_services_filters_by_scope_and_type(self):
         with patch(RUN, FakeSbx().respond("sbx", "secret", "ls", stdout=SECRETS)):
             self.assertEqual(sandbox.stored_secret_services("agy-sandbox-demo"), {"anthropic", "google"})
+
+
+class TestNetworkPolicy(unittest.TestCase):
+    def test_network_allowed_reads_the_check_and_treats_a_denial_exit_as_false(self):
+        fake = FakeSbx()
+        fake.respond("sbx", "policy", "check", "network", "--sandbox", "s", "localhost:22022", stdout=json.dumps({"allowed": True}))
+        fake.respond("sbx", "policy", "check", "network", "--sandbox", "s", "localhost:22023", stdout=json.dumps({"allowed": False}), returncode=1)
+        fake.respond("sbx", "policy", "check", "network", "--sandbox", "s", "localhost:1", stdout="not json", returncode=2)
+        with patch(RUN, fake):
+            self.assertTrue(sandbox.network_allowed("s", "localhost:22022"))
+            self.assertFalse(sandbox.network_allowed("s", "localhost:22023"))
+            self.assertFalse(sandbox.network_allowed("s", "localhost:1"))
+        self.assertEqual(fake.calls[0], ["sbx", "policy", "check", "network", "--sandbox", "s", "localhost:22022", "--json"])
+
+    def test_allow_network_adds_a_sandbox_scoped_rule_and_refreshes(self):
+        fake = FakeSbx()
+        with patch(RUN, fake):
+            sandbox.allow_network("s", "localhost:22022")
+        self.assertEqual(fake.calls, [["sbx", "policy", "allow", "network", "--sandbox", "s", "localhost:22022"], ["sbx", "policy", "refresh"]])
+        with patch(RUN, FakeSbx().fail("sbx", "policy", "allow")), self.assertRaises(SandboxError):
+            sandbox.allow_network("s", "localhost:22022")

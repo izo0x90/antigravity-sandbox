@@ -4,7 +4,7 @@ import sys
 from pathlib import Path
 from typing import List, Optional
 
-from . import __version__, console, engine, identity, sandbox
+from . import __version__, console, engine, identity, sandbox, ssh
 from .agents import AGENT_AGY, AGENT_SPECS, discover_available_agent
 from .cli_helpers import (
     SmartArgumentParser,
@@ -225,6 +225,15 @@ def cp_command(args: argparse.Namespace) -> None:
     sandbox.copy(src, dst, follow_links=args.follow_link)
 
 
+def ssh_key_command(args: argparse.Namespace) -> None:
+    """This project's client public key (the line another project's authorized_keys file takes), or its host key."""
+    config = load_or_fail()
+    if config.sandbox_id is None:
+        raise ConfigError("This project has no sandbox id yet, so no keys.", hint="Run 'agy-sandbox up' first.")
+    keys = ssh.ensure_keys(config.sandbox_id)
+    print(keys.host_public if args.host else keys.client_public)
+
+
 def versions_command(args: argparse.Namespace) -> None:
     """Every sandbox this project has: the versions under its id, and a pre-identity one if it is still around."""
     config = load_or_fail()
@@ -341,6 +350,10 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("-L", "--follow-link", action="store_true", help="Follow symbolic links in SRC")
     _add_version_option(p)
     p.set_defaults(func=cp_command)
+
+    p = sub.add_parser("ssh-key", help="Print this project's SSH client public key (for another project's authorized_keys file)")
+    p.add_argument("--host", action="store_true", help="Print the sandbox's host public key instead (for a known_hosts file)")
+    p.set_defaults(func=ssh_key_command)
 
     sub.add_parser("versions", help="List this project's sandbox versions and which one agy.yaml points at").set_defaults(func=versions_command)
 

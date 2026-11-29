@@ -2,7 +2,7 @@ import unittest
 
 from agy_sandbox import compose
 from agy_sandbox.compose import SandboxPlan, plan
-from agy_sandbox.config import AgyConfig, HostBrowserConfig
+from agy_sandbox.config import AgyConfig, HostBrowserConfig, SshConfig, SshServerConfig
 from agy_sandbox.errors import ConfigError
 from agy_sandbox.workload import WorkloadRef
 
@@ -64,3 +64,23 @@ class TestPlan(unittest.TestCase):
 class TestPlanMetadata(unittest.TestCase):
     def test_plan_records_the_tool_version(self):
         self.assertEqual(make_plan().agy_version, compose.__version__)
+
+
+class TestSsh(unittest.TestCase):
+    SERVER = SshConfig(server=SshServerConfig(port=22022, authorized_keys="./keys"))
+
+    def test_server_appends_the_kit_its_inside_port_and_the_port_mapping(self):
+        p = make_plan(ports=["3000:3000"], ssh=self.SERVER, host_browser=HostBrowserConfig(enabled=True))
+        self.assertEqual(p.mixin_names(), ["claude", "chrome-devtools", "chrome-host", "ssh-server"])
+        self.assertIn("ssh-server.port=2222", p.kit_args)
+        self.assertEqual(p.ports, ("3000:3000", "22022:2222"))
+
+    def test_reach_alone_changes_nothing_in_the_composition(self):
+        p = make_plan(ssh=SshConfig(reach={"registry": "../registry"}))
+        self.assertEqual(p.mixin_names(), ["claude", "chrome-devtools"])
+        self.assertEqual(p.ports, ())
+        self.assertEqual(compose.ports_for(AgyConfig(project_name="d")), ())
+
+    def test_the_ssh_host_port_may_not_collide_with_ports(self):
+        with self.assertRaises(ConfigError):
+            make_plan(ports=["22022:8080"], ssh=self.SERVER)

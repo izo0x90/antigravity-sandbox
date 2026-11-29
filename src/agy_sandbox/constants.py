@@ -34,12 +34,19 @@ REMOTE_KIT_SCHEMES = ("git+", "git@", "https://", "http://", "oci://", "docker.i
 # Bundled kit names referenced by code
 KIT_CHROME_DEVTOOLS = "chrome-devtools"
 KIT_CHROME_HOST = "chrome-host"
+KIT_SSH_SERVER = "ssh-server"
 
 SBX_INSTALL_HINT = "Install it with 'brew install docker/tap/sbx' (macOS) or from https://github.com/docker/sbx-releases."
 
 # Host browser (Chrome on the host, driven from the sandbox via kits/chrome-host)
 DEFAULT_HOST_BROWSER_PORT = 9222
 HOST_BROWSER_STARTUP_TIMEOUT = 15
+
+# SSH: a sandbox reachable over SSH (kits/ssh-server), and the sandboxes it may reach (ssh.py)
+SSH_SANDBOX_PORT = 2222                      # where the server listens inside; agy.yaml names the host port
+SSH_SERVER_APT_PACKAGE = "openssh-server"    # joins the workload's apt packages when the server is on
+SSH_SANDBOX_USER = "agent"
+SSH_HOST_ALIAS = "localhost"                 # how the sandbox proxy names the host machine
 
 # Timeouts (seconds)
 DEFAULT_CMD_TIMEOUT = 10
@@ -55,6 +62,7 @@ EXIT_CODE_INTERRUPTED = 130
 
 # Default config values
 SUPPORTED_BUILD_ARGS = ("PYTHON_VERSION", "NODE_VERSION", "RUST_VERSION", "MOJO_VERSION")
+APT_PACKAGES_ARG = "APT_PACKAGES"
 DEFAULT_BUILD_ARGS: dict = {}
 DEFAULT_SETUP_SCRIPTS: list = []
 DEFAULT_ENV_VARS = ["ENVIRONMENT=development"]
