@@ -23,8 +23,8 @@ the v3 kit format `sbx` builds and runs itself.
 - **One login switch**: `auth_mode: sandbox-local` (log in inside the sandbox; nothing is
   intercepted) or `auth_mode: proxy-managed` (credentials stay on the host in `sbx secret`; a
   bundled `<agent>-credentials` kit lets the sandbox proxy inject them).
-- **Upgrade without losing anything**: `upgrade` adds kits, env and ports to a running sandbox in
-  place; `recreate` rebuilds it from a snapshot of itself for the changes `sbx` cannot apply in place.
+- **Files in and out**: `cp` copies between the host and the sandbox (`sbx cp` with the sandbox name
+  filled in). A sandbox is rebuilt from `agy.yaml` with `up --rebuild`; copy out what you want first.
 - **Ports, host browser, guardian**: publish sandbox ports, let agents drive a Chrome on your
   machine, and get warned before destroying a sandbox with unsaved work or live logins.
 
@@ -50,9 +50,11 @@ the v3 kit format `sbx` builds and runs itself.
   a sandbox, agy-sandbox records a `sandbox_id` and `sandbox_version` in `agy.yaml` (only those two
   lines) and names the sandbox `agy-sandbox-<slug>-<20 hex of the id>-v<N>`. Commit the file. A
   project without an id keeps using its old `agy-sandbox-<slug>` sandbox as long as that exists.
-- **Sandboxes made by 0.5 ran their sessions as root.** They still resume with `up`, but `upgrade`
-  refuses them (no build record). `recreate --next` builds a copy beside them on the agent user, see
-  [Upgrading](#upgrading-a-sandbox-without-losing-its-contents); the original stays until you remove it.
+- **Sandboxes made by 0.5 ran their sessions as root.** They still resume with `up`. A sandbox built
+  by 0.6 runs as `agent`; to move to one, copy out what you want with `cp`, then `up --rebuild`.
+- **No in-place changes.** `upgrade`, `recreate` and `recreate --next` (in 0.6.0 and 0.6.1) are gone:
+  every one of them copied the sandbox's changes into sbx's image store, doubling disk use. A change
+  to `agy.yaml` other than `ports` or the host browser applies to the next `up --rebuild`.
 - **Antigravity is a bundled kit** (`kits/agy`), no longer the remote shelajev/agy-sbx-kit. Its
   proxy-managed credentials kit declares the same single OAuth credential as upstream (`sbx secret
   set antigravity`).
@@ -60,22 +62,17 @@ the v3 kit format `sbx` builds and runs itself.
 
 ### New
 
-- `upgrade`: apply agy.yaml additions (kits, env, ports, host browser) to a running sandbox in place.
-- `recreate`: rebuild from a snapshot of the sandbox's own filesystem for the changes `sbx` cannot
-  apply in place; `recreate --next` builds the next version beside the current one and points
-  `agy.yaml` at it, converting a root-session sandbox to the agent user along the way.
-- `versions` and `--version N` on `up`, `upgrade`, `recreate` and `down`.
+- `cp`: copy files between the host and the sandbox (`sbx cp`, with `:/path` meaning inside the sandbox).
+- `versions` and `--version N` on `up`, `cp` and `down`.
 - `ports` in `agy.yaml` and `up -p HOST:SANDBOX`, published with `sbx port publish` on every `up`.
 - `--no-attach` and `--yes` on the lifecycle commands, for scripts.
 - `env` and `setup_scripts` now work under sbx (they were silently ignored by the 0.4 sbx path):
   `env` goes to every session, `setup_scripts` run once at creation as the agent user.
-- The build record (what a sandbox was built with) lives inside the sandbox at
-  `/etc/agy-sandbox/plan.json`; nothing about a sandbox is kept on the host.
 
 ## Prerequisites
 
 - **Docker Sandboxes CLI** `sbx` 0.50 or newer with its daemon running (`brew install docker/tap/sbx`).
-  `upgrade` needs 0.48 or newer; everything else works on any `sbx` with v3 kit support (0.45+).
+  Anything with v3 kit support (0.45+) works; 0.50 is what the live gates run against.
 - **uv** for installing the CLI.
 - Docker on the host is needed only if `sbx` on your machine builds local kits with the host
   engine; current releases build them in their own builder sandbox.
@@ -98,8 +95,12 @@ agy-sandbox up
 # Later: resume, publishing a port and using a Chrome on the host
 agy-sandbox up -p 3000:3000 --host-browser
 
-# Added a kit or an agent to agy.yaml? Apply it without touching what is inside
-agy-sandbox upgrade
+# Copy files in and out (":/path" is inside the sandbox)
+agy-sandbox cp ./notes.md :/home/agent/notes.md
+agy-sandbox cp :/home/agent/.claude ./claude-backup
+
+# Changed kits, agents, build args or setup scripts in agy.yaml? Rebuild (contents are lost; cp out first)
+agy-sandbox up --rebuild
 
 # Stop and remove (the guardian checks for unsaved work first)
 agy-sandbox down
@@ -111,7 +112,7 @@ agy-sandbox down
 profile: default
 project_name: my_app           # any name you like; it only shapes the sandbox name
 sandbox_id: 3f9a2c1e8b7d4f60a1c2d3e4f5a6b7c8   # written by agy-sandbox on the first `up`; do not edit
-sandbox_version: 1             # bumped by `recreate --next`; which version of the sandbox agy.yaml points at
+sandbox_version: 1             # which version of the sandbox agy.yaml points at (see `versions`)
 agent: claude                  # primary agent; its kit is always attached
 kits:                          # agent kits and mixin kits (bundled names, local kit dirs, git+/oci/docker.io refs)
   - claude
@@ -137,9 +138,10 @@ env:                           # applied to every session
   - ENVIRONMENT=development
 ```
 
-`env` is passed to every session, so changing it takes effect on the next `up`. `build_args` and
-`setup_scripts` are part of the generated workload kit, so changing them needs `up --rebuild` (or
-`recreate`, which keeps the sandbox's contents but not a new image).
+`env` and `ports` are applied to every session, so changing them takes effect on the next `up`.
+Everything else (`agent`, `kits`, `auth_mode`, `build_args`, `setup_scripts`, `clone`) is fixed when
+the sandbox is created and needs `up --rebuild`, which throws the sandbox's contents away: copy out
+what you want to keep first with `cp`.
 
 Files from 0.5 need no changes. Pre-0.5 files (with an `sbx:` block, `use_native_login`,
 `workspace_path`, `sbx_persistent`/`sbx_proxy`) still load; every command prints what changed and
@@ -152,15 +154,14 @@ created, agy-sandbox writes a random `sandbox_id` (a UUID) and `sandbox_version:
 touching nothing else in it. The sandbox is then named
 `agy-sandbox-<project slug>-<first 20 hex of the id>-v<version>`: the slug is there so `sbx ls` reads
 well, the id is what makes the name unique (two projects can never share a sandbox, whatever they are
-called), and the version is bumped by `recreate --next`. Commit the file and the same sandbox name
-follows the project to every machine.
+called), and the version lets more than one sandbox of a project exist side by side. Commit the file
+and the same sandbox name follows the project to every machine.
 
 A project whose file has no `sandbox_id` keeps using its pre-identity sandbox, `agy-sandbox-<slug>`,
-for as long as that exists (every sandbox made by 0.5 or an earlier 0.6). `recreate --next` is how it
-gets an identity: the copy it builds is version 2, and the old sandbox stays until you remove it.
-`agy-sandbox versions` lists every version that exists and which one the file points at; `--version N`
-on `up`, `upgrade`, `recreate` and `down` acts on another existing version (a version that does not
-exist is simply not found, nothing creates one by number).
+for as long as that exists (every sandbox made by 0.5 or an earlier 0.6); it gets an identity the
+first time a sandbox has to be created. `agy-sandbox versions` lists every version that exists and
+which one the file points at; `--version N` on `up`, `cp` and `down` acts on another existing version
+(a version that does not exist is simply not found, nothing creates one by number).
 
 ## How a sandbox is composed
 
@@ -168,14 +169,11 @@ exist is simply not found, nothing creates one by number).
 agy.yaml ──> ~/.agy-sandbox/kits/<sandbox>/workload/      the generated v3 workload kit
              (workload.yaml + workload.dockerfile)        FROM base_image + your Dockerfile.agy
          ──> sbx create --name <sandbox> [--clone] (-e ..)* (-p ..)* (--kit <mixin>)* <workload> <workspace>
-         ──> /etc/agy-sandbox/plan.json  (inside the sandbox)   what the sandbox was built with
 ```
 
 The mixins, in order: the primary agent's kit, every kit in `kits`, each followed by its
 `<kit>-credentials` kit when `auth_mode` is `proxy-managed`, then `chrome-host` when the host browser
-is on. The build record is written into the sandbox itself, so it is exactly as durable as the
-sandbox and travels with every snapshot of it; later runs read it to know what changed (see
-Upgrading). Nothing about a sandbox is kept on the host.
+is on. Nothing about a sandbox is kept on the host.
 
 ## Login modes
 
@@ -207,22 +205,12 @@ says so before creating anything. Use `sandbox-local` for that combination.
   back to an offline manifest scanner. Flags you pass win over what the analyzer inferred.
 - `agy-sandbox up [--rebuild] [--version N] [--host-browser] [-p HOST:SANDBOX] [--no-attach] [-y]`
   Writes the workload kit, creates the sandbox (sbx builds the image) or resumes it, and attaches.
-  On resume it reports how `agy.yaml` differs from the sandbox and which command applies it. A project
+  `--rebuild` removes the sandbox and creates it again from `agy.yaml`; its contents are lost. A project
   creating its first sandbox is given a `sandbox_id` in `agy.yaml`.
-- `agy-sandbox upgrade [--version N] [--host-browser] [-p HOST:SANDBOX] [--no-attach]`
-  Applies additions in place: new kits or agents (`sbx kit add`, binaries included), env, ports, the
-  host browser. Refuses anything else and names the command to use.
-- `agy-sandbox recreate [--next] [--version N] [--host-browser] [-p HOST:SANDBOX] [--no-attach] [-y]`
-  Rebuilds the sandbox from a snapshot of its own filesystem, carrying kit volumes and the clone
-  workspace across, for removed kits, changed kit arguments and a changed login mode.
-  With `--next` it builds the next version of the sandbox beside this one, leaves the current one
-  untouched, and points `agy.yaml` at the new one once all the data is in, so you can check the copy
-  and remove the old one (`sbx rm`) when satisfied. A sandbox built by agy-sandbox 0.5 ran its
-  sessions as root; the copy is converted to the agent user and the old root home is moved into
-  `/home/agent`. Afterwards a full file-by-file comparison of the two sandboxes is written to
-  `~/.agy-sandbox/recreate-<name>-<timestamp>.txt` and summarised, so you can confirm nothing was
-  lost before you delete the original. The snapshot template the new sandbox was built from is
-  kept: `sbx` needs it to add kits to that sandbox later.
+- `agy-sandbox cp [--version N] [-L] SRC DST`
+  `sbx cp` with this project's sandbox filled in: an argument starting with `:` is an absolute path
+  inside the sandbox, anything else is a host path. One side must be inside, the other outside. A
+  stopped sandbox is started for the copy; `-L` follows symbolic links in SRC.
 - `agy-sandbox versions`
   Lists this project's sandbox versions, which one `agy.yaml` points at, and a pre-identity sandbox
   if one is still around.
@@ -270,50 +258,22 @@ such as `docker.io/sbx/playwright:latest` in `kits:`.
 `agy-sandbox up --host-browser` starts Chrome on the host (or reuses one listening on the port) with
 a dedicated profile under `~/.agy-sandbox/host-browser/<sandbox>/` and attaches the `chrome-host`
 kit, so every harness reaches it at the same `127.0.0.1:9222` address as the in-sandbox Chromium.
-Requires the `chrome-devtools` kit. On an existing sandbox, `agy-sandbox upgrade --host-browser` adds it.
+Requires the `chrome-devtools` kit, so it has to be in `agy.yaml` when the sandbox is created.
 
-## Upgrading a sandbox without losing its contents
+## Copying files in and out
 
-A long-running sandbox accumulates state that is not in any config: packages the agent installed,
-tools it built, dotfiles it wrote. `up --rebuild` throws all of that away. The two commands below do not.
+```bash
+agy-sandbox cp ./notes.md :/home/agent/notes.md      # host -> sandbox
+agy-sandbox cp :/home/agent/.claude ./claude-backup   # sandbox -> host
+```
 
-| Change in `agy.yaml` | Command | How |
-| :-- | :-- | :-- |
-| kit or agent added, `env`, `ports`, host browser turned on | `upgrade` | `sbx kit add` on the running sandbox; env on the session; `sbx port publish` |
-| kit removed, kit argument changed, `auth_mode` changed, host browser turned off | `recreate` | snapshot the filesystem (`sbx template save`), copy kit volumes and the clone workspace out, remove, create from the snapshot, copy back |
-| `Dockerfile.agy`, `build_args`, `setup_scripts`, `clone` | `up --rebuild` | a new image cannot be merged into an existing filesystem |
-
-`recreate` keeps the snapshot as `<sandbox>:recreate-<timestamp>` until the next recreate, and prints
-the exact `sbx create` command to restore from it if anything fails half way.
-
-### Where snapshots live and how they go away
-
-Snapshots are template images in `sbx`'s own image store (on macOS under
-`~/Library/Application Support/com.docker.sandboxes`), not in Docker Desktop. `sbx template ls` lists
-them. A sandbox built from a snapshot needs that snapshot for as long as it exists: `sbx` rebuilds the
-sandbox's image from it every time a kit is added, so agy-sandbox never removes a snapshot a sandbox
-still stands on. `agy-sandbox down` removes the sandbox's own templates together with the sandbox (its
-0.5 build image and its recreate snapshots). A pre-identity sandbox you retire by hand leaves its
-`agy-sandbox-<slug>:latest` image behind; `sbx template rm -f <name:tag>` removes it.
-
-**Disk cost.** A sandbox's image is small; what grows is everything the agent changes inside it
-(builds, caches, installed tools). A snapshot freezes those changes into an image layer, so each
-`recreate` or `recreate --next` adds roughly that much to the image store, and the recreated sandbox
-keeps that layer for as long as it exists. Converting a root-session sandbox moves its whole home,
-which writes those files once more into the new sandbox. Budget for about two extra copies of the
-old sandbox's changes while both sandboxes exist, one after the old one is removed.
-
-Sandboxes created by agy-sandbox 0.5 keep running and `up` resumes them, but they have no saved plan,
-so `upgrade` refuses them. They also ran their sessions as root. To move one to 0.6 on the agent user
-without losing its contents, use `recreate --next`: it builds the upgraded sandbox beside the old one
-(as version 2, under a fresh `sandbox_id`), converts the user, migrates the old root home, verifies
-the result and points `agy.yaml` at the copy, so you keep the original until you have checked it.
-`recreate` without `--next` refuses a sandbox whose sessions start as root (it would replace the
-sandbox in place and strand the root home) and points at `--next`.
+This is `sbx cp` with the sandbox name filled in. Paths inside the sandbox are absolute, a
+directory lands inside the destination when that already exists, and a stopped sandbox is started
+for the copy. There is no sandbox-to-sandbox copy: go through the host.
 
 ## Code Guardian
 
-Before `up --rebuild`, `recreate` or `down`, one `sbx exec` inside the sandbox reports login/session
+Before `up --rebuild` or `down`, one `sbx exec` inside the sandbox reports login/session
 files for every agent, and for clone-mode sandboxes any uncommitted files, unpushed commits and
 sandbox-only branches. You are asked to confirm before anything is destroyed.
 
@@ -328,8 +288,8 @@ scripts/live-check.sh                                  # live gates on a throwaw
 ```
 
 Host-side state lives under `~/.agy-sandbox` (`AGY_SANDBOX_STATE_DIR` overrides it): the generated
-kit directories sbx builds from, host-browser profiles, and recreate staging and reports. Which
-sandbox a project means is in `agy.yaml`; what a sandbox was built with is inside the sandbox.
+kit directories sbx builds from and host-browser profiles. Which sandbox a project means is in
+`agy.yaml`.
 
 ## License
 
