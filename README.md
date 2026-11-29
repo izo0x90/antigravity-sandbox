@@ -28,9 +28,10 @@ the v3 kit format `sbx` builds and runs itself.
 - **Ports, host browser, guardian**: publish sandbox ports, let agents drive a Chrome on your
   machine, and get warned before destroying a sandbox with unsaved work or live logins.
 
-## What changed since 0.4
+## What changed
 
-0.5 was never tagged, so the 0.6 release carries both. Coming from 0.4 or 0.5, read this first.
+0.7 removes the in-place upgrade commands that 0.6.0 and 0.6.1 added (see the last breaking item).
+0.5 was never tagged, so 0.6 carries both. Coming from 0.4 or 0.5, read all of this first.
 
 ### Breaking
 
@@ -51,10 +52,12 @@ the v3 kit format `sbx` builds and runs itself.
   lines) and names the sandbox `agy-sandbox-<slug>-<20 hex of the id>-v<N>`. Commit the file. A
   project without an id keeps using its old `agy-sandbox-<slug>` sandbox as long as that exists.
 - **Sandboxes made by 0.5 ran their sessions as root.** They still resume with `up`. A sandbox built
-  by 0.6 runs as `agent`; to move to one, copy out what you want with `cp`, then `up --rebuild`.
-- **No in-place changes.** `upgrade`, `recreate` and `recreate --next` (in 0.6.0 and 0.6.1) are gone:
+  by 0.6 or later runs as `agent`; to move to one, build the next version beside it (below) and copy
+  what you want across with `cp`.
+- **0.7: no in-place changes.** `upgrade`, `recreate` and `recreate --next` (0.6.0 and 0.6.1) are gone:
   every one of them copied the sandbox's changes into sbx's image store, doubling disk use. A change
-  to `agy.yaml` other than `ports` or the host browser applies to the next `up --rebuild`.
+  to `agy.yaml` other than `ports` or the host browser applies to the next sandbox you create, either
+  `up --rebuild` (replaces the sandbox, contents lost) or a new version beside the old one.
 - **Antigravity is a bundled kit** (`kits/agy`), no longer the remote shelajev/agy-sbx-kit. Its
   proxy-managed credentials kit declares the same single OAuth credential as upstream (`sbx secret
   set antigravity`).
@@ -162,6 +165,12 @@ for as long as that exists (every sandbox made by 0.5 or an earlier 0.6); it get
 first time a sandbox has to be created. `agy-sandbox versions` lists every version that exists and
 which one the file points at; `--version N` on `up`, `cp` and `down` acts on another existing version
 (a version that does not exist is simply not found, nothing creates one by number).
+
+**Rebuilding without losing the old sandbox.** Raise `sandbox_version` in `agy.yaml` by one and run
+`up`: the new version is created from scratch beside the old one, which stays exactly as it was. Copy
+what you need across with `cp` (`--version N` picks the old one as the source), check the new one, and
+remove the old one with `down --version N` when you are done. If the new one is wrong, set the number
+back and you are in the old sandbox again. Nothing is snapshotted or copied by the tool.
 
 ## How a sandbox is composed
 
