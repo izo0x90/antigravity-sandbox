@@ -77,7 +77,8 @@ def captured_console() -> Iterator[List[Tuple[str, str]]]:
     def recorder(level):
         def record(message, *args, **kwargs):
             text = " ".join(message) if isinstance(message, (list, tuple)) else str(message)
-            messages.append((level, text))
+            env = kwargs.get("env") or (args[0] if args and isinstance(args[0], dict) else {})   # console.command's variables
+            messages.append((level, "".join(f"{k}={v} " for k, v in env.items()) + text))
         return record
 
     with patch.object(console, "step", recorder("step")), patch.object(console, "info", recorder("info")), \

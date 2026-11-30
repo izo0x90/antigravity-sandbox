@@ -159,6 +159,22 @@ class TestSandboxes(unittest.TestCase):
         self.assertNotIn("stdin", fake.kwargs[0])   # sbx may prompt to confirm permissions
         self.assertNotIn("stdout", fake.kwargs[0])
 
+    def test_create_without_a_disk_size_inherits_the_environment_untouched(self):
+        fake = FakeSbx()
+        with patch(RUN, fake), captured_console():
+            sandbox.create(plan())
+        self.assertNotIn("env", fake.kwargs[0])
+
+    def test_create_with_a_disk_size_sets_sbx_root_size_variable_and_shows_it(self):
+        fake = FakeSbx()
+        with patch(RUN, fake), patch.dict("os.environ", {"PATH": "/bin", "DOCKER_SANDBOXES_ROOT_SIZE": "20g"}), \
+             captured_console() as out:
+            sandbox.create(plan(disk="30g"))
+        env = fake.kwargs[0]["env"]
+        self.assertEqual(env["DOCKER_SANDBOXES_ROOT_SIZE"], "30g")   # the file wins over the shell
+        self.assertEqual(env["PATH"], "/bin")                        # the rest of the environment stays
+        self.assertTrue(messages_containing(out, "DOCKER_SANDBOXES_ROOT_SIZE=30g sbx create"))
+
     def test_create_failure_is_a_sandbox_error(self):
         fake = FakeSbx().fail("sbx", "create", returncode=2)
         with patch(RUN, fake), captured_console(), self.assertRaises(SandboxError) as ctx:

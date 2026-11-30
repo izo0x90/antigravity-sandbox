@@ -3,7 +3,7 @@ Every line the tool shows the user goes through here, so engine code never
 prints and tests can capture messages by patching these functions.
 """
 import sys
-from typing import Sequence
+from typing import Mapping, Sequence
 
 
 def step(message: str) -> None:
@@ -23,8 +23,10 @@ def hint(message: str) -> None:
     print(f"💡 {message}", flush=True)
 
 
-def command(argv: Sequence[str]) -> None:
-    print(f"Executing: {' '.join(argv)}", flush=True)
+def command(argv: Sequence[str], env: Mapping[str, str] = {}) -> None:
+    """The command about to run, shown as the user could type it: `VAR=value` first, when any is set for it."""
+    prefix = "".join(f"{key}={value} " for key, value in env.items())
+    print(f"Executing: {prefix}{' '.join(argv)}", flush=True)
 
 
 def banner(lines: Sequence[str], width: int = 78) -> None:

@@ -195,6 +195,21 @@ class TestFiles(unittest.TestCase):
         self.assertEqual(cfg.env, ["ENVIRONMENT=development"])
 
 
+class TestDisk(unittest.TestCase):
+    def test_round_trips_normalised_and_is_omitted_when_unset(self):
+        cfg = AgyConfig.from_dict({"project_name": "demo", "disk": "30G"})
+        self.assertEqual(cfg.disk, "30g")
+        self.assertEqual(cfg.to_dict()["disk"], "30g")
+        self.assertEqual(AgyConfig.from_dict({"project_name": "demo", "disk": "512m"}).disk, "512m")
+        self.assertNotIn("disk", AgyConfig.from_dict({"project_name": "demo"}).to_dict())
+        self.assertIsNone(AgyConfig.from_dict({"project_name": "demo", "disk": None}).disk)
+
+    def test_anything_but_a_size_is_refused(self):
+        for disk in ("30", "30gb", "big", "0g", "-5g", "3.5g", 30, ""):
+            with self.assertRaises(ConfigError, msg=repr(disk)):
+                AgyConfig.from_dict({"project_name": "demo", "disk": disk})
+
+
 class TestSshConfig(unittest.TestCase):
     def test_round_trips_and_is_omitted_when_unset(self):
         data = {"project_name": "demo", "ssh": {"server": {"port": 22022, "authorized_keys": "./keys"}, "reach": {"registry": "../registry"}}}

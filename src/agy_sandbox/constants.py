@@ -36,6 +36,11 @@ KIT_CHROME_DEVTOOLS = "chrome-devtools"
 KIT_CHROME_HOST = "chrome-host"
 KIT_SSH_SERVER = "ssh-server"
 
+# The sandbox's root disk. sbx (0.54) has no create flag or setting for it: the size is read from
+# this variable in the environment of `sbx create`, once, and the disk is never resized after.
+# agy.yaml's `disk` is passed this way (sandbox.create); unset, sbx's default applies (20 GB).
+ROOT_DISK_ENV = "DOCKER_SANDBOXES_ROOT_SIZE"
+
 SBX_INSTALL_HINT = "Install it with 'brew install docker/tap/sbx' (macOS) or from https://github.com/docker/sbx-releases."
 
 # Host browser (Chrome on the host, driven from the sandbox via kits/chrome-host)

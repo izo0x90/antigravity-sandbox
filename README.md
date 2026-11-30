@@ -66,6 +66,8 @@ the v3 kit format `sbx` builds and runs itself.
 
 ### New
 
+- 0.8.1: `disk:` in `agy.yaml` sizes the sandbox's root disk at creation (`disk: 30g`); sbx only
+  takes it as an environment variable, which agy-sandbox now sets for you.
 - 0.8: `ssh:` in `agy.yaml`. `ssh.server` makes the sandbox reachable over SSH on a host port, by the
   public keys in a file you own; `ssh.reach` lets it ssh into other projects' sandboxes by alias. Keys
   belong to the project identity and survive rebuilds. `ssh-key` prints the key another project's
@@ -128,6 +130,7 @@ kits:                          # agent kits and mixin kits (bundled names, local
   - chrome-devtools
 auth_mode: sandbox-local       # or proxy-managed
 clone: true                    # work on a private in-VM clone instead of a bind mount
+disk: 30g                      # root disk size, fixed at creation (sbx's default, 20g, when omitted)
 ports:                         # published to the host (sbx port spec)
   - "3000:3000"
 host_browser:                  # optional; `up --host-browser` turns it on for one run
@@ -154,8 +157,13 @@ env:                           # applied to every session
 
 `env`, `ports`, `ssh.reach` and the SSH key files are applied on every `up`, so changing them takes
 effect on the next `up`. Everything else (`agent`, `kits`, `auth_mode`, `build_args`, `setup_scripts`,
-`clone`, turning `ssh.server` on or off) is fixed when the sandbox is created and needs `up --rebuild`,
+`clone`, `disk`, turning `ssh.server` on or off) is fixed when the sandbox is created and needs `up --rebuild`,
 which throws the sandbox's contents away: copy out what you want to keep first with `cp`.
+
+`disk` sizes the sandbox's root disk, where the agent's home, caches and builds live. sbx has no flag
+or setting for it: it reads `DOCKER_SANDBOXES_ROOT_SIZE` from the environment of `sbx create`, so
+agy-sandbox sets that variable from `disk` when it creates the sandbox (the echoed command shows it).
+Whole gigabytes or megabytes (`30g`, `512m`); a disk is never resized once the sandbox exists.
 
 Files from 0.5 need no changes. Pre-0.5 files (with an `sbx:` block, `use_native_login`,
 `workspace_path`, `sbx_persistent`/`sbx_proxy`) still load; every command prints what changed and

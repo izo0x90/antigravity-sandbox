@@ -8,11 +8,12 @@ JSON output is accepted in both shapes sbx has used: an object with a list under
 a key (0.46: {"sandboxes": [...]}) and a bare array (0.48+).
 """
 import json
+import os
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
-from typing import Any, List, Optional, Sequence, Set, Tuple
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Set, Tuple
 
 from . import console
 from .compose import SandboxPlan
@@ -21,6 +22,7 @@ from .constants import (
     DEFAULT_CMD_TIMEOUT,
     LONG_TIMEOUT,
     REMOVE_CMD_TIMEOUT,
+    ROOT_DISK_ENV,
     SANDBOX_EXEC_TIMEOUT,
     SBX_INSTALL_HINT,
     STOP_CMD_TIMEOUT,
@@ -81,16 +83,17 @@ def _run(argv: Sequence[str], *, timeout: Optional[int]) -> subprocess.Completed
     return res
 
 
-def _passthrough(argv: Sequence[str], *, what: str, timeout: Optional[int]) -> None:
+def _passthrough(argv: Sequence[str], *, what: str, timeout: Optional[int], env: Mapping[str, str] = {}) -> None:
     """
     A long sbx call whose output the user should watch (builds, copies): nothing captured,
     and the terminal stays attached because sbx may ask the user to confirm a widened
     permission (`kit add` with new network rules). Without a terminal sbx fails instead.
+    `env` is added to the process environment sbx gets (its settings that are only variables).
     """
     cmd = ["sbx", *argv]
-    console.command(cmd)
+    console.command(cmd, env)
     try:
-        res = subprocess.run(cmd, timeout=timeout)
+        res = subprocess.run(cmd, timeout=timeout, **({"env": {**os.environ, **env}} if env else {}))
     except FileNotFoundError:
         raise SandboxUnavailable(NOT_INSTALLED, hint=NOT_INSTALLED_HINT, command=cmd)
     except subprocess.TimeoutExpired:
@@ -252,10 +255,15 @@ def inspect(name: str) -> SandboxInfo:
     return _info_from(doc)
 
 
+def _creation_env(plan: SandboxPlan) -> Dict[str, str]:
+    """What `sbx create` takes from its environment rather than its flags: the root disk size."""
+    return {ROOT_DISK_ENV: plan.disk} if plan.disk else {}
+
+
 def create(plan: SandboxPlan) -> None:
     """`sbx create`: the generated workload with every mixin attached and the workspace mounted. Does not attach."""
     argv = ["create", "--name", plan.name, *_creation_args(plan), plan.workload.dir, plan.workspace]
-    _passthrough(argv, what="create", timeout=LONG_TIMEOUT)
+    _passthrough(argv, what="create", timeout=LONG_TIMEOUT, env=_creation_env(plan))
 
 
 def attach(name: str, env: Sequence[str] = ()) -> int:

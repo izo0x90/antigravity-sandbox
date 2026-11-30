@@ -25,6 +25,7 @@ class SandboxPlan:
     kit_args: Tuple[str, ...]
     env: Tuple[str, ...]
     ports: Tuple[str, ...]
+    disk: Optional[str] = None     # root disk size for `sbx create`; None leaves sbx's default
     agy_version: str = __version__
 
     def mixin_names(self) -> List[str]:
@@ -133,6 +134,7 @@ def plan(config: AgyConfig, *, workspace: str, workload: WorkloadRef) -> Sandbox
         kit_args=kit_args_for(config),
         env=tuple(config.env),
         ports=ports_for(config),
+        disk=config.disk,
     )
 
 

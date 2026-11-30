@@ -9,6 +9,7 @@ agy.yaml: one flat document describing a sandbox.
     kits: [claude, opencode]      # agent kits and mixin kits: bundled names, local dirs or remote refs
     auth_mode: sandbox-local      # or proxy-managed
     clone: true                   # work on a private in-VM clone instead of a bind mount
+    disk: 30g                     # root disk size, fixed at creation; sbx's default (20g) when unset
     ports: ["3000:3000"]          # published to the host
     host_browser: {enabled, port, headless}   # only written when non-default
     ssh:                          # only written when set (see ssh.py)
@@ -99,6 +100,18 @@ class HostBrowserConfig:
 
 
 _ALIAS = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+_DISK_SIZE = re.compile(r"[1-9][0-9]*[gm]")   # sbx's size form: whole gigabytes or megabytes, e.g. 30g
+
+
+def disk_size(value) -> Optional[str]:
+    """`disk` as agy.yaml may give it: absent, or a size like 30g / 512m; anything else is refused."""
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if not _DISK_SIZE.fullmatch(text):
+        raise ConfigError(f"disk must be a size like 30g or 512m (got {value!r}).",
+                          hint="Whole gigabytes (g) or megabytes (m); it sizes the sandbox's root disk at creation.")
+    return text
 
 
 @dataclass
@@ -172,6 +185,7 @@ class AgyConfig:
     kits: List[str] = field(default_factory=list)
     auth_mode: str = AUTH_MODE_SANDBOX_LOCAL
     clone: bool = False
+    disk: Optional[str] = None            # root disk size at creation (sbx's default when None)
     ports: List[str] = field(default_factory=list)
     host_browser: HostBrowserConfig = field(default_factory=HostBrowserConfig)
     ssh: SshConfig = field(default_factory=SshConfig)
@@ -285,6 +299,7 @@ class AgyConfig:
             kits=[str(k) for k in (data.get("kits") or []) if k],
             auth_mode=raw_auth,
             clone=bool(data.get("clone", False)),
+            disk=disk_size(data.get("disk")),
             ports=[str(p) for p in (data.get("ports") or []) if p],
             host_browser=HostBrowserConfig.from_dict(data.get("host_browser")),
             ssh=SshConfig.from_dict(data.get("ssh")),
@@ -311,6 +326,8 @@ class AgyConfig:
             "clone": self.clone,
         })
         # Optional sections are written only when set, to keep generated files small
+        if self.disk is not None:
+            data["disk"] = self.disk
         if self.ports:
             data["ports"] = list(self.ports)
         if self.host_browser != HostBrowserConfig():

@@ -56,6 +56,10 @@ class TestPlan(unittest.TestCase):
         self.assertEqual(p.env, ("A=1", "ANTHROPIC_API_KEY=x"))
         self.assertEqual(p.ports, ("3000:3000",))
 
+    def test_disk_passes_through_and_defaults_to_none(self):
+        self.assertEqual(make_plan(disk="30g").disk, "30g")
+        self.assertIsNone(make_plan().disk)
+
     def test_duplicate_kits_are_attached_once(self):
         p = make_plan(kits=["claude", "claude", "chrome-devtools"])
         self.assertEqual(p.mixin_names(), ["claude", "chrome-devtools"])
